@@ -124,6 +124,7 @@ function App() {
   const running = tasks.find((t) => activeTask(t));
   const sources = connection.profiles.filter(p => entityOf(p) === entity);
   const profile = sources.find((p) => p.id === profileId) || sources[0];
+  const invalidCategory = !!categoryId && !connection.categories?.some(c => c.id === categoryId);
   const previewShop = (selected ? entityOf(selected.profile) : entity) === "shop";
   const reduced = useReducedMotion();
   const fade = {
@@ -413,7 +414,7 @@ function App() {
                 <ArrowUpRight size={14} />
               </button>
               <div className="version">
-                基于 sycm-cli<span>v0.3.0</span>
+                基于 sycm-cli<span>v0.3.1</span>
               </div>
             </div>
           </aside>
@@ -598,11 +599,12 @@ function App() {
                         <div className="select-wrap">
                           <select id="market-category" aria-label="类目" value={categoryId} disabled={checking || busy || !profile}
                             onChange={e => setCategoryId(e.target.value)}>
+                            {invalidCategory && <option value={categoryId} disabled>类目已失效 请重新选择</option>}
                             <option value="">使用来源类目 {profile ? categoryLabel(profile) : ""}</option>
                             {connection.categories?.map(c => <option key={c.id} value={c.id}>{c.label || c.name}</option>)}
                           </select><ChevronDown size={14} />
                         </div>
-                        <small>类目来自平台返回的选项 未显示时请在生意参谋展开类目菜单后重新识别</small>
+                        <small role={invalidCategory ? "alert" : undefined}>{invalidCategory ? "旧类目选项已失效 请重新识别并选择类目" : "类目来自平台返回的选项 未显示时请在生意参谋展开类目菜单后重新识别"}</small>
                       </div>
                       <div className="filter-grid">
                         <label className="field source-field">
@@ -656,6 +658,7 @@ function App() {
                           disabled={
                             !profile ||
                             !periodChoice ||
+                            invalidCategory ||
                             checking ||
                             busy ||
                             !!running

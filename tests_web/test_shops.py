@@ -121,3 +121,16 @@ def test_worker_rejects_mismatched_request_before_saving(client,monkeypatch,cate
     worker.collect(id)
     assert get_task(id)['status']=='failed' and get_task(id)['count']==0
     assert '不一致' in get_task(id)['message']
+
+@pytest.mark.parametrize('override', [None, '0'])
+def test_zero_category_is_rejected_without_task_or_subprocess(client, monkeypatch, override):
+    p=profile();p['params']['cateId']='0'
+    c=client.app.state.coordinator;c.profiles={p['id']:p};c.categories={'0':{'id':'0','name':'茶'}}
+    def forbidden(*a,**kw):raise AssertionError('must not start network worker')
+    monkeypatch.setattr('market_web.app.subprocess.Popen',forbidden)
+    headers={'X-Market-Token':client.get('/api/session').json()['token']}
+    body={'profile_id':p['id']}
+    if override is not None:body['category_id']=override
+    r=client.post('/api/tasks',headers=headers,json=body)
+    assert r.status_code==422 and '类目编号无效' in r.json()['detail']
+    with connect() as db:assert db.execute('SELECT COUNT(*) FROM tasks').fetchone()[0]==0

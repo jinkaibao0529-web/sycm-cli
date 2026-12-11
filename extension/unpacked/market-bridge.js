@@ -9,9 +9,9 @@ async function handleMarket(job) {
     const tabs = await chrome.tabs.query({ url: 'https://sycm.taobao.com/*' });
     const cacheKey='market_profiles:'+who.uid;
     const saved=(await chrome.storage.local.get(cacheKey))[cacheKey]||[];
-    const categoryKey='market_categories:'+who.uid;
+    const categoryKey='market_categories_v2:'+who.uid;
     const savedCategories=(await chrome.storage.local.get(categoryKey))[categoryKey]||[];
-    const categories=new Map(savedCategories.map(c=>[c.id,c]));
+    const categories=new Map(savedCategories.filter(c=>c.schema_version===2&&/^[1-9][0-9]{0,23}$/.test(c.id)).map(c=>[c.id,c]));
     const results = [];
     const diagnostics = [];
     for (const tab of tabs) {

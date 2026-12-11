@@ -34,7 +34,7 @@ class MarketConnection:
             raise
         if version_tuple(self.server.version_of(self.browser_instance)) < version_tuple('1.1.1'):
             self.server.stop()
-            raise RuntimeError('请刷新取数桥扩展 更新为本工具附带的 1.1.1 版')
+            raise RuntimeError('请刷新取数桥扩展 使用本工具附带的新版')
         return self
 
     def ask(self, **market):
@@ -159,16 +159,18 @@ def main():
                         break
                     time.sleep(1)
                     data = conn.ask(op='inspect')
-                categories = {str(c['id']): c for c in data.get('categories', [])}
+                categories = {str(c['id']): c for c in data.get('categories', []) if c.get('schema_version') == 2 and str(c.get('id', '')).isdigit() and int(c['id']) > 0}
                 for p in data.get('profiles', []):
                     for c in p.pop('category_options', []):
-                        categories[str(c['id'])] = c
+                        if c.get('schema_version') == 2 and str(c.get('id', '')).isdigit() and int(c['id']) > 0:
+                            categories[str(c['id'])] = c
                     p.pop('category_loading', None)
                 data['categories'] = list(categories.values())
                 for p in data.get('profiles', []):
                     p['account_key'] = conn.account_key
                     p['browser_instance'] = conn.browser_instance
                     category = categories.get(str(p.get('params', {}).get('cateId') or p.get('params', {}).get('categoryId')))
+                    p.pop('category_label', None)
                     if category:
                         p['category_label'] = category.get('label') or category['name']
                 emit({'ok': True, **data, 'browser_instance': conn.browser_instance, 'extension_version': conn.server.version_of(conn.browser_instance)})

@@ -2,7 +2,7 @@
 // Request URLs (including anti-CSRF parameters) stay in page memory, never local storage.
 (() => {
   const previous = window.__sycmMarket;
-  if (previous?.version === 10) return;
+  if (previous?.version === 13) return;
   const MAX_CAPTURES = 128;
   const blocked = /(^|[/.])(add|create|update|delete|remove|save|submit|cancel|set|edit|upload|apply|bind|unbind)([/.]|$)/i;
   const sensitive = /token|cookie|session|csrf|secret|password|sign|^_$|^t$/i;
@@ -33,9 +33,9 @@
   function categoryRows(value, trail = [], depth = 0) {
     if (!value || typeof value !== 'object' || depth > 9) return;
     if (Array.isArray(value)) {
-      if(value.length>=3 && /^[0-9]{1,24}$/.test(String(value[0])) && typeof value[2]==='string' && value[2].trim()) {
-        const id=String(value[0]);
-        window.__sycmMarket.categories.set(id,{id,name:value[2].trim(),label:value[2].trim(),parent_id:String(value[1]??'')});
+      if(value.length>=3 && /^[0-9]{1,24}$/.test(String(value[1])) && Number(value[1])>0 && typeof value[2]==='string' && value[2].trim()) {
+        const id=String(value[1]);
+        window.__sycmMarket.categoryCatalogV2.set(id,{id,name:value[2].trim(),label:value[2].trim(),parent_id:String(value[0]??''),schema_version:2});
         return;
       }
       for (const node of value) categoryRows(node, trail, depth + 1); return;
@@ -43,9 +43,9 @@
     const id = unbox(value.cateId ?? value.categoryId ?? value.catId ?? value.id ?? value.value);
     const name = unbox(value.cateName ?? value.categoryName ?? value.catName ?? value.name ?? value.label);
     let next = trail;
-    if (id != null && typeof name === 'string' && name.trim() && /^[0-9]{1,24}$/.test(String(id))) {
+    if (id != null && typeof name === 'string' && name.trim() && /^[0-9]{1,24}$/.test(String(id)) && Number(id)>0) {
       next = [...trail, name.trim()];
-      window.__sycmMarket.categories.set(String(id), {id:String(id),name:name.trim(),label:next.join(' / ')});
+      window.__sycmMarket.categoryCatalogV2.set(String(id), {id:String(id),name:name.trim(),label:next.join(' / '),schema_version:2});
     }
     for (const [key, child] of Object.entries(value)) if (child && typeof child === 'object' && !['parent','parentNode'].includes(key)) categoryRows(child, next, depth + 1);
   }
@@ -124,8 +124,8 @@
 
   const originalFetch = window.fetch;
   const state = window.__sycmMarket = {
-    categories: previous?.categories || new Map(),
-    captures: previous?.captures || [], observations: previous?.observations || [], version: 10,
+    categories: new Map(), categoryCatalogV2: previous?.categoryCatalogV2 || new Map(),
+    captures: previous?.captures || [], observations: previous?.observations || [], version: 13,
     refreshCategories() {
       if(this.categoryRefresh) return this.categoryRefresh;
       const resources=typeof performance === 'undefined' ? [] : performance.getEntriesByType('resource');
@@ -158,12 +158,12 @@
     categoryOptions() {
       for (const c of this.captures) {
         const id = c.params.cateId ?? c.params.categoryId;
-        if (id != null && !this.categories.has(String(id))) this.categories.set(String(id), {id:String(id),name:c.params.cateName || c.params.categoryName || '类目 '+id,label:c.params.cateName || c.params.categoryName || '类目 '+id});
+        if (id != null && /^[1-9][0-9]{0,23}$/.test(String(id)) && !this.categoryCatalogV2.has(String(id))) this.categoryCatalogV2.set(String(id), {id:String(id),name:c.params.cateName || c.params.categoryName || '类目 '+id,label:c.params.cateName || c.params.categoryName || '类目 '+id,schema_version:2});
       }
-      return [...this.categories.values()];
+      return [...this.categoryCatalogV2.values()];
     },
     restoreCategories(categories) {
-      for (const c of categories || []) if (/^[0-9]{1,24}$/.test(c.id) && typeof c.name === 'string' && typeof c.label === 'string') this.categories.set(c.id, {id:c.id,name:c.name,label:c.label});
+      for (const c of categories || []) if (c.schema_version===2 && /^[1-9][0-9]{0,23}$/.test(c.id) && typeof c.name === 'string' && typeof c.label === 'string') this.categoryCatalogV2.set(c.id, {id:c.id,name:c.name,label:c.label,schema_version:2});
     },
     restore(profiles) {
       for (const p of profiles) {
@@ -202,12 +202,14 @@
         url.searchParams.set('dateRange',dateRange);
       }
       if (categoryId != null) {
-        const category = this.categories.get(String(categoryId));
+        const category = this.categoryCatalogV2.get(String(categoryId));
         const key = ['cateId','categoryId'].find(k => url.searchParams.has(k));
-        if (!category || !key) throw Error('类目尚未从平台识别 请打开平台类目选择器后重新识别');
+        if (!category || !key || !/^[1-9][0-9]{0,23}$/.test(String(categoryId))) throw Error('类目尚未从平台识别 请打开平台类目选择器后重新识别');
         url.searchParams.set(key,String(categoryId));
         for (const name of ['cateName','categoryName']) if(url.searchParams.has(name))url.searchParams.set(name,category.name);
       }
+      const selectedCategory=url.searchParams.get('cateId')??url.searchParams.get('categoryId');
+      if(selectedCategory!=null&&!/^[1-9][0-9]{0,23}$/.test(selectedCategory))throw Error('类目编号无效 请重新识别并选择类目');
       const csrfCookie=document.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith('_tb_token_='));
       if(csrfCookie){const token=csrfCookie.slice('_tb_token_='.length);for(const k of ['token','_tb_token_'])if(url.searchParams.has(k))url.searchParams.set(k,token);}
       if (!c.pageKey && page > 1) throw Error('未识别到分页参数 请在原页面翻页后重新识别');

@@ -16,7 +16,7 @@ def profiles(monkeypatch):
              ('week','2026-10-12|2026-10-18'),('month','2026-09-01|2026-09-30'),('month','2026-08-01|2026-08-31')]
     return [dict(id=str(i),path='/live/rank.json' if kind=='today' else '/offline/rank.json',
                  signature=f'original-{i}',captured_at='2026-10-27T01:00:00Z',account_key='account',total=300,
-                 params=dict(cateId='test',rankType='gmv',dateType=kind,dateRange=span))
+                 params=dict(cateId='123',rankType='gmv',dateType=kind,dateRange=span))
             for i,(kind,span) in enumerate(samples)]
 
 
@@ -43,7 +43,7 @@ def test_historical_boundaries_and_immutable_templates(profiles,mode,anchor,expe
     assert selected['request_date_range']==expected
     assert profiles==original
     profiles[0]['params']['cateId']='changed-after-start'
-    assert selected['params']['cateId']=='test'
+    assert selected['params']['cateId']=='123'
 
 
 @pytest.mark.parametrize('mode,anchor', [('day','2026-10-27'),('week','2026-11-01'),('month','2026-10-01'),('day','2026-02-30'),('day','20260101')])

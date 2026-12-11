@@ -283,5 +283,15 @@ test("actual compressed category response tuples decode IDs and names", async()=
  const h=harness();h.setReply({body:{data:[[124458005,202149521,"类目甲",1],[124386002,201866203,"类目乙",0]]}});
  await h.w.fetch("https://sycm.taobao.com/mc/common/free/getCateInfo.json");await new Promise(r=>setImmediate(r));
  const cs=h.w.__sycmMarket.categoryOptions();
- assert.equal(cs.length,2);assert(cs.some(c=>c.id==='124458005'&&c.name==='类目甲'));
+ assert.equal(cs.length,2);assert(cs.some(c=>c.id==='202149521'&&c.name==='类目甲'));
 });
+
+ test("root category uses current ID and rejects zero before request",async()=>{
+ const h=harness();h.setReply({body:{data:[[0,124458005,"茶",1],[124458005,50016235,"黄茶",2]]}});
+ await h.w.fetch("https://sycm.taobao.com/mc/common/free/getCateInfo.json");await new Promise(r=>setImmediate(r));
+ const cs=h.w.__sycmMarket.categoryOptions();assert(cs.some(c=>c.id==="124458005"&&c.name==="茶"));assert(!cs.some(c=>c.id==="0"));
+ h.w.__sycmMarket.restoreCategories([{id:"0",name:"茶",label:"茶"},{id:"999",name:"错名",label:"错名"}]);assert(!h.w.__sycmMarket.categoryOptions().some(c=>c.id==="999"));
+ h.setReply({body:{data:{data:[{itemId:"1",itemTitle:"商品"}],total:1}}});await h.w.fetch("https://sycm.taobao.com/mc/mq/item/rank.json?page=1&cateId=1");await new Promise(r=>setImmediate(r));
+ const c=h.w.__sycmMarket.inspect()[0];await h.w.__sycmMarket.page(c.id,1,c.signature,null,"124458005");assert.equal(new URL(h.requests.at(-1)).searchParams.get("cateId"),"124458005");
+ const n=h.requests.length;await assert.rejects(()=>h.w.__sycmMarket.page(c.id,1,c.signature,null,"0"));assert.equal(h.requests.length,n);
+ });

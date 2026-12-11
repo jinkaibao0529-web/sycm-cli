@@ -6,12 +6,13 @@ test('shop rankings select dates and categories, preserve task scope, preview li
   let task: any = { id: 'c'.repeat(32), status: 'completed', profile: { ...shop }, created_at: '2026-12-11T00:00:00Z', updated_at: '2026-12-11T00:01:00Z', count: 1, pages: 1, total: 1, missing: [], message: '完成' };
   let posted: any;
   let exported = '';
+  let availableCategories = [{ id: '1', name: '类目甲', label: '类目甲' }, { id: '2', name: '类目乙', label: '类目乙' }];
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     let value: any = {};
     if (path === '/api/session') value = { token: 'test' };
     else if (path === '/api/setup') value = { extension_path: 'C:\\test' };
-    else if (path === '/api/connection') value = { ok: true, status: 'ready', message: '已识别', profiles: [item, shop], categories: [{ id: '1', name: '类目甲', label: '类目甲' }, { id: '2', name: '类目乙', label: '类目乙' }] };
+    else if (path === '/api/connection') value = { ok: true, status: 'ready', message: '已识别', profiles: [item, shop], categories: availableCategories };
     else if (path === '/api/periods') value = { periods: ['realtime', 'recent7', 'recent30', 'day', 'week', 'month'].map(mode => ({ mode, label: mode, available: true, min_anchor: null, max_anchor: mode === 'month' ? '2026-11-01' : '2026-12-10', anchor_date: mode === 'month' ? '2026-11-01' : '2026-12-10' })) };
     else if (path === '/api/tasks' && route.request().method() === 'POST') {
       posted = route.request().postDataJSON();
@@ -42,4 +43,10 @@ test('shop rankings select dates and categories, preserve task scope, preview li
   await expect(page.getByRole('heading', { name: '市场店铺榜', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '导出 Excel', exact: true }).click();
   await expect.poll(() => exported).toBe(`/api/tasks/${task.id}/export`);
+  availableCategories = availableCategories.filter(c => c.id !== '1');
+  await expect(page.getByRole('alert')).toContainText('旧类目选项已失效');
+  await expect(page.getByRole('button', {name:'开始采集',exact:true})).toBeDisabled();
+  await expect(page.getByLabel('类目', {exact:true})).toHaveValue('1');
+  await page.getByLabel('类目', {exact:true}).selectOption('2');
+  await expect(page.getByRole('button', {name:'开始采集',exact:true})).toBeEnabled();
 });

@@ -82,10 +82,10 @@ class Coordinator:
                 remember(data['browser_instance'])
             with self.lock:
                 self.profiles = {p['id']: p for p in data.get('profiles', [])}
-                self.categories = {c['id']: c for c in data.get('categories', []) if isinstance(c, dict) and isinstance(c.get('id'), str) and c['id'].isdigit() and isinstance(c.get('name'), str)}
+                self.categories = {c['id']: c for c in data.get('categories', []) if isinstance(c, dict) and isinstance(c.get('id'), str) and c['id'].isdigit() and int(c['id']) > 0 and isinstance(c.get('name'), str)}
                 for p in self.profiles.values():
                     cat = p.get('params', {}).get('cateId') or p.get('params', {}).get('categoryId')
-                    if cat and str(cat) not in self.categories:
+                    if cat and str(cat).isdigit() and int(cat) > 0 and str(cat) not in self.categories:
                         name = p.get('params', {}).get('cateName') or p.get('params', {}).get('categoryName') or f'类目 {cat}'
                         self.categories[str(cat)] = {'id': str(cat), 'name': name, 'label': name}
                 from .periods import source_groups
@@ -115,6 +115,8 @@ class Coordinator:
                     raise HTTPException(422, str(error)) from None
             if category_id is not None:
                 import copy
+                if not category_id.isdigit() or int(category_id) <= 0:
+                    raise HTTPException(422, '类目编号无效 请重新识别并选择类目')
                 category = self.categories.get(category_id)
                 key = next((k for k in ('cateId', 'categoryId') if k in profile.get('params', {})), None)
                 if not category or not key:
@@ -124,6 +126,10 @@ class Coordinator:
                 profile['params']['cateName'] = category['name']
                 profile['category_label'] = category.get('label') or category['name']
                 profile['request_category_id'] = category_id
+            selected_category = profile.get('params', {}).get('cateId') or profile.get('params', {}).get('categoryId')
+            if selected_category is not None and (not str(selected_category).isdigit() or int(selected_category) <= 0):
+                raise HTTPException(422, '类目编号无效 请重新识别并选择类目')
+            profile = {**profile, 'category_schema_version': 2}
             task_id = uuid.uuid4().hex
             with connect() as c:
                 c.execute('INSERT INTO tasks(id,status,created_at,updated_at,profile,total) VALUES (?,?,?,?,?,?)',
@@ -186,7 +192,7 @@ def create_app():
 
     @app.get('/api/session')
     def session():
-        return {'token': csrf, 'version': '0.3.0', 'local_only': True}
+        return {'token': csrf, 'version': '0.3.1', 'local_only': True}
 
     @app.get('/api/health')
     def health():
@@ -211,7 +217,7 @@ def create_app():
 
     @app.get('/api/setup')
     def setup():
-        return {'extension_path': str(EXTENSION), 'extension_version': '1.1.1',
+        return {'extension_path': str(EXTENSION), 'extension_version': '1.1.2',
                 'platform_url': 'https://sycm.taobao.com/', 'steps': [
                     '在 Chrome 扩展程序页开启开发者模式', '加载本工具附带的 extension/unpacked 文件夹',
                     '登录生意参谋 打开市场排行的商品页', '刷新页面并翻页一次 然后点击识别榜单']}

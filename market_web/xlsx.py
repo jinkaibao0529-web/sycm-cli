@@ -69,6 +69,7 @@ def workbook(task):
         ('更新时间 UTC', task['updated_at']), ('采集页数', str(task['pages'])), ('店铺数' if shop else '商品数', str(task['count'])),
         ('榜单类型', '店铺榜' if shop else '商品榜'), ('固定浏览器实例', profile.get('browser_instance') or '旧任务未记录'),
         ('类目名称', profile.get('category_label') or profile.get('params', {}).get('cateName') or '平台未返回类目名称'),
+        ('类目校验说明', '本任务由旧版类目解析创建 类目名称可能有误 以筛选条件中的类目ID为准 建议用新版重新采集' if profile.get('category_label') and profile.get('category_schema_version') != 2 else '以本任务保存的类目ID及名称为准'),
         ('来源页面', profile.get('source_page')), ('来源路径', profile.get('path')),
         ('筛选条件', json.dumps(profile.get('params', {}), ensure_ascii=False)),
         ('结果说明', task['message']), ('未返回的字段', ' / '.join(task['missing']) or '无'),
