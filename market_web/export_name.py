@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote
 
 from .periods import LABELS, bounds, mode_of
+from .data import entity_of
 
 
 def download_names(task):
@@ -10,8 +11,10 @@ def download_names(task):
     period = profile.get('period') or {}
     mode = period.get('mode') or mode_of(profile)
     identity = task['id']
-    chinese = f'市场商品榜_日期未识别_{identity}'
-    english = f'market_unknown_{identity}'
+    prefix = '市场店铺榜' if entity_of(profile) == 'shop' else '市场商品榜'
+    ascii_prefix = 'market_shop' if entity_of(profile) == 'shop' else 'market'
+    chinese = f'{prefix}_日期未识别_{identity}'
+    english = f'{ascii_prefix}_unknown_{identity}'
     try:
         if period.get('start_date') and period.get('end_date'):
             start, end = date.fromisoformat(period['start_date']), date.fromisoformat(period['end_date'])
@@ -33,8 +36,8 @@ def download_names(task):
             stamp = start.isoformat()
         elif mode == 'month':
             stamp = start.strftime('%Y-%m')
-        chinese = f'市场商品榜_{LABELS[mode]}_{stamp}'
-        english = f'market_{mode}_{stamp}'
+        chinese = f'{prefix}_{LABELS[mode]}_{stamp}'
+        english = f'{ascii_prefix}_{mode}_{stamp}'
     except (KeyError, TypeError, ValueError, AttributeError):
         pass
     if task['status'] in {'cancelled', 'failed', 'interrupted'}:

@@ -8,7 +8,7 @@ import random
 import sys
 import time
 
-from .data import FIELDS, connect, fingerprint, get_task, init, normalize, root, save_rows, update_task
+from .data import fields_for, entity_of, connect, fingerprint, get_task, init, normalize, root, save_rows, update_task
 
 
 def emit(value):
@@ -26,9 +26,15 @@ class MarketConnection:
         if not self.server.extension_seen.wait(float(os.environ.get('MARKET_CONNECT_WAIT', '45'))):
             self.server.stop()
             raise RuntimeError('未连接取数桥 请打开 Chrome 并加载本工具附带的扩展')
-        if version_tuple(self.server.extension_version) < version_tuple('1.0.0'):
+        from .browsers import bind
+        try:
+            self.browser_instance = bind(self.server)
+        except BaseException:
             self.server.stop()
-            raise RuntimeError('请刷新取数桥扩展 更新为本工具附带的 1.0.0 版')
+            raise
+        if version_tuple(self.server.version_of(self.browser_instance)) < version_tuple('1.1.1'):
+            self.server.stop()
+            raise RuntimeError('请刷新取数桥扩展 更新为本工具附带的 1.1.1 版')
         return self
 
     def ask(self, **market):
@@ -52,6 +58,9 @@ def cancelled(task_id):
 def collect(task_id):
     task = get_task(task_id)
     profile = task['profile']
+    entity = entity_of(profile)
+    fields = fields_for(profile)
+    unit = '家店铺' if entity == 'shop' else '件商品'
     with connect() as c:
         stored = c.execute('SELECT profile FROM tasks WHERE id=?', (task_id,)).fetchone()
         profile_account = json.loads(stored[0]).get('account_key')
@@ -77,17 +86,23 @@ def collect(task_id):
                     raise RuntimeError('已达到配置的请求上限 已停止并保留完成部分')
                 update_task(task_id, message=f'正在读取第 {page} 页')
                 data = conn.ask(op='page', capture_id=profile['id'], page=page, signature=profile['signature'],
-                                date_range=profile.get('request_date_range'))
+                                date_range=profile.get('request_date_range'), category_id=profile.get('request_category_id'))
                 with connect() as c:
                     expected = c.execute('SELECT account_key FROM tasks WHERE id=?', (task_id,)).fetchone()[0]
                 if profile_account != conn.account_key or (expected and expected != conn.account_key):
                     raise RuntimeError('账号发生变化 本次数据已作废 请重新识别页面')
                 update_task(task_id, account_key=conn.account_key)
+                if profile.get('request_category_id') and data.get('applied_category_id') != profile['request_category_id']:
+                    raise RuntimeError('返回请求类目与任务不一致 已停止 请刷新取数桥扩展后重新识别')
+                if profile.get('request_date_range') and data.get('applied_date_range') != profile['request_date_range']:
+                    raise RuntimeError('返回请求日期与任务不一致 已停止 请刷新取数桥扩展后重新识别')
+                if data.get('entity_type') is not None and data['entity_type'] != entity:
+                    raise RuntimeError('返回榜单类型与任务不一致 已停止 请重新识别')
                 raw = data['rows']
                 if not isinstance(raw, list) or any(not isinstance(r, dict) for r in raw):
                     raise RuntimeError('榜单结构发生变化 请重新识别页面')
-                rows = [normalize(r) for r in raw]
-                if rows and not any(r['title'] or r['item_id'] for r in rows):
+                rows = [normalize(r, entity) for r in raw]
+                if rows and not any(r.get('shop_name') or r.get('shop_id') if entity == 'shop' else r.get('title') or r.get('item_id') for r in rows):
                     raise RuntimeError('未识别到商品字段 请检查接口适配')
                 sig = fingerprint(raw)
                 if raw and sig in seen:
@@ -98,13 +113,13 @@ def collect(task_id):
                 count = save_rows(task_id, rows, position)
                 position += len(rows)
                 total = data.get('total')
-                missing = [label for k, (label, _) in FIELDS.items() if k not in nonempty]
+                missing = [label for k, (label, _) in fields.items() if k not in nonempty]
                 update_task(task_id, pages=page, count=count, total=total,
-                            missing=json.dumps(missing, ensure_ascii=False), message=f'已读取 {page} 页 共 {count} 件商品')
+                            missing=json.dumps(missing, ensure_ascii=False), message=f'已读取 {page} 页 共 {count} {unit}')
                 if not raw or data.get('has_more') is False or (total is not None and position >= total):
                     if total is not None and count < total:
                         raise RuntimeError('返回条数少于榜单总数 已保留完成部分 请检查权限或重复商品')
-                    update_task(task_id, status='completed', message='该周期未返回商品数据' if count == 0 else '采集完成 数据已保存在本机')
+                    update_task(task_id, status='completed', message=('该周期未返回店铺数据' if entity == 'shop' else '该周期未返回商品数据') if count == 0 else '采集完成 数据已保存在本机')
                     return
                 if not data.get('page_key'):
                     raise RuntimeError('未识别到分页参数 已保留当前页 请在原页面翻页后重新识别')
@@ -139,11 +154,31 @@ def main():
         try:
             with MarketConnection() as conn:
                 data = conn.ask(op='inspect')
+                for _ in range(9):
+                    if not any(p.get('category_loading') for p in data.get('profiles', [])):
+                        break
+                    time.sleep(1)
+                    data = conn.ask(op='inspect')
+                categories = {str(c['id']): c for c in data.get('categories', [])}
+                for p in data.get('profiles', []):
+                    for c in p.pop('category_options', []):
+                        categories[str(c['id'])] = c
+                    p.pop('category_loading', None)
+                data['categories'] = list(categories.values())
                 for p in data.get('profiles', []):
                     p['account_key'] = conn.account_key
-                emit({'ok': True, **data})
+                    p['browser_instance'] = conn.browser_instance
+                    category = categories.get(str(p.get('params', {}).get('cateId') or p.get('params', {}).get('categoryId')))
+                    if category:
+                        p['category_label'] = category.get('label') or category['name']
+                emit({'ok': True, **data, 'browser_instance': conn.browser_instance, 'extension_version': conn.server.version_of(conn.browser_instance)})
         except Exception as error:
-            emit({'ok': False, 'message': safe_error(error), 'profiles': []})
+            from .browsers import BrowserChoiceRequired
+            if isinstance(error, BrowserChoiceRequired):
+                emit({'ok': False, 'message': str(error), 'profiles': [], 'browsers': error.browsers,
+                      'browser_instance': error.selected, 'browser_selection_required': True})
+            else:
+                emit({'ok': False, 'message': safe_error(error), 'profiles': []})
         return
     collect(sys.argv[2])
 

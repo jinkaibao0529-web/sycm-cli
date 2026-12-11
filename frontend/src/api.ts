@@ -4,6 +4,9 @@ export type Profile = {
   path: string;
   params: Record<string, string>;
   captured_at: string;
+  browser_instance?: string;
+  entity_type?: "item" | "shop";
+  category_label?: string;
   page_key: string | null;
   source_page: string;
   sample_count: number;
@@ -44,6 +47,10 @@ export type Connection = {
   status: "idle" | "checking" | "ready" | "connected" | "offline";
   message: string;
   profiles: Profile[];
+  browser_instance?: string;
+  browsers?: { id: string; label: string; version: string }[];
+  browser_selection_required?: boolean;
+  categories?: { id: string; name: string; label: string }[];
 };
 export type Task = {
   id: string;
@@ -68,7 +75,12 @@ export type Item = Record<
   | "pay_buyers"
   | "visitors"
   | "product_url"
-  | "image_url",
+  | "image_url"
+  | "shop_id"
+  | "seller_id"
+  | "shop_url"
+  | "trade_index"
+  | "sale_items",
   string | null
 >;
 let token = "";
@@ -114,8 +126,11 @@ export const dateLabel = (profile?: Profile) =>
       : "与生意参谋当前周期一致")
   }`.trim();
 export const categoryLabel = (profile?: Profile) =>
+  profile?.category_label ||
   profile?.params.cateName ||
   profile?.params.categoryName ||
   (profile?.params.cateId
     ? `已选类目 ${profile.params.cateId}`
     : "生意参谋当前类目");
+
+export const entityOf = (p?: Profile) => p?.entity_type || (/shop|seller|store/i.test(p?.path || "") ? "shop" : "item");

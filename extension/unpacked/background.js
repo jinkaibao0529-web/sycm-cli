@@ -126,7 +126,7 @@ async function readJournal() {
 }
 
 importScripts("accounts.js");   // 账号切换（handleAccount 等）
-importScripts("market.js");
+importScripts("market-bridge.js");
 
 async function findBridge() {
   for (const p of PORTS) {

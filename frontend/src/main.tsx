@@ -59,6 +59,7 @@ import {
   type Task,
   type PeriodChoice,
   periodLabels,
+  entityOf,
 } from "./api";
 import { Button } from "./components/ui/button";
 import { PeriodPicker } from "./components/period-picker";
@@ -117,11 +118,13 @@ function App() {
   const [setupOpen, setSetupOpen] = useState(false);
   const [extensionPath, setExtensionPath] = useState("");
   const [showDetails, setShowDetails] = useState(false);
+  const [entity, setEntity] = useState<"item" | "shop">("item");
+  const [categoryId, setCategoryId] = useState("");
   const selected = tasks.find((t) => t.id === selectedId) || null;
   const running = tasks.find((t) => activeTask(t));
-  const profile =
-    connection.profiles.find((p) => p.id === profileId) ||
-    connection.profiles[0];
+  const sources = connection.profiles.filter(p => entityOf(p) === entity);
+  const profile = sources.find((p) => p.id === profileId) || sources[0];
+  const previewShop = (selected ? entityOf(selected.profile) : entity) === "shop";
   const reduced = useReducedMotion();
   const fade = {
     initial: { opacity: 0, y: reduced ? 0 : 6 },
@@ -143,8 +146,8 @@ function App() {
         ? previous
         : c.profiles[0]?.id || "",
     );
-    setSelectedId((previous) => previous || t.tasks[0]?.id || null);
-  }, []);
+    setSelectedId((previous) => previous || t.tasks.find(t => entityOf(t.profile) === entity)?.id || null);
+  }, [entity]);
   useEffect(() => {
     let mounted = true;
     initSession()
@@ -214,6 +217,16 @@ function App() {
       setBusy(false);
     }
   }
+  async function chooseBrowser(instance: string) {
+    setBusy(true);
+    try {
+      setConnection(await api<Connection>("/connection/check", "POST", { browser_instance: instance }));
+    } catch (e) {
+      notify((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function start() {
     if (!profile || !periodChoice) return;
     setBusy(true);
@@ -221,6 +234,7 @@ function App() {
       const task = await api<Task>("/tasks", "POST", {
         profile_id: profile.id,
         ...periodChoice,
+        ...(categoryId ? { category_id: categoryId } : {}),
       });
       setTasks((p) => [task, ...p]);
       setSelectedId(task.id);
@@ -243,6 +257,7 @@ function App() {
     }
   }
   function openTask(task: Task) {
+    setEntity(entityOf(task.profile));
     setSelectedId(task.id);
     setPage(1);
     setQuery("");
@@ -359,7 +374,7 @@ function App() {
             <nav aria-label="主要导航">
               {(
                 [
-                  { id: "rank", icon: Table2, label: "商品榜单" },
+                  { id: "rank", icon: Table2, label: "市场榜单" },
                   { id: "history", icon: History, label: "采集记录" },
                   { id: "settings", icon: Settings2, label: "连接与设置" },
                 ] as const
@@ -398,7 +413,7 @@ function App() {
                 <ArrowUpRight size={14} />
               </button>
               <div className="version">
-                基于 sycm-cli<span>v0.2.2</span>
+                基于 sycm-cli<span>v0.3.0</span>
               </div>
             </div>
           </aside>
@@ -409,7 +424,7 @@ function App() {
                 <ChevronRight size={14} />
                 <span>
                   {view === "rank"
-                    ? "商品榜单"
+                    ? "市场榜单"
                     : view === "history"
                       ? "采集记录"
                       : "连接与设置"}
@@ -436,7 +451,7 @@ function App() {
                   <motion.div key="rank" {...fade}>
                     <div className="page-heading">
                       <div>
-                        <h1>市场商品榜</h1>
+                        <h1>{entity === "shop" ? "市场店铺榜" : "市场商品榜"}</h1>
                         <p>看清榜单变化 把有价值的数据留在本地</p>
                       </div>
                       <Button
@@ -527,6 +542,22 @@ function App() {
                         {checking ? "识别中" : "识别榜单"}
                       </Button>
                     </motion.section>
+                    <AnimatePresence initial={false}>
+                      {!!connection.browsers?.length && (
+                        <motion.section layout className="source-panel browser-picker" {...fade} key="browser-picker" aria-label="选择固定浏览器">
+                          <h2><Monitor size={17} />选择固定浏览器</h2>
+                          <p>选择已登录目标账号的 Chrome 个人资料 之后识别和采集固定使用它</p>
+                          <div className="browser-options">
+                            {connection.browsers.map(browser => (
+                              <Button key={browser.id} variant="outline" disabled={checking || busy || !!running}
+                                onClick={() => chooseBrowser(browser.id)}>
+                                <Monitor size={16} />{browser.label}
+                              </Button>
+                            ))}
+                          </div>
+                        </motion.section>
+                      )}
+                    </AnimatePresence>
                     <motion.section
                       layout
                       className="source-panel"
@@ -549,11 +580,30 @@ function App() {
                           />
                         </button>
                       </div>
+                      <div className="entity-tabs" role="group" aria-label="榜单类型">
+                        {(["item", "shop"] as const).map(kind => (
+                          <Button key={kind} variant={entity === kind ? "default" : "ghost"} aria-pressed={entity === kind}
+                            onClick={() => { setEntity(kind); setProfileId(""); setCategoryId(""); setSelectedId(tasks.find(t => entityOf(t.profile) === kind)?.id || null); setPage(1); setQuery(""); }}>
+                            {kind === "shop" ? "店铺榜" : "商品榜"}
+                          </Button>
+                        ))}
+                      </div>
                       <PeriodPicker
                         profile={profile}
                         disabled={checking || busy}
                         onChange={setPeriodChoice}
                       />
+                      <div className="category-control field">
+                        <label htmlFor="market-category">类目</label>
+                        <div className="select-wrap">
+                          <select id="market-category" aria-label="类目" value={categoryId} disabled={checking || busy || !profile}
+                            onChange={e => setCategoryId(e.target.value)}>
+                            <option value="">使用来源类目 {profile ? categoryLabel(profile) : ""}</option>
+                            {connection.categories?.map(c => <option key={c.id} value={c.id}>{c.label || c.name}</option>)}
+                          </select><ChevronDown size={14} />
+                        </div>
+                        <small>类目来自平台返回的选项 未显示时请在生意参谋展开类目菜单后重新识别</small>
+                      </div>
                       <div className="filter-grid">
                         <label className="field source-field">
                           <span>榜单来源</span>
@@ -562,20 +612,20 @@ function App() {
                               aria-label="榜单来源"
                               value={profile?.id || ""}
                               disabled={
-                                !connection.profiles.length || !!running
+                                !sources.length || !!running
                               }
                               onChange={(e) => setProfileId(e.target.value)}
                             >
-                              {!connection.profiles.length && (
-                                <option value="">等待识别市场商品榜</option>
+                              {!sources.length && (
+                                <option value="">{entity === "shop" ? "请先识别市场店铺榜" : "等待识别市场商品榜"}</option>
                               )}
-                              {connection.profiles.map((p, i) => (
+                              {sources.map((p, i) => (
                                 <option key={p.id} value={p.id}>
                                   {categoryLabel(p)} ·{" "}
                                   {p.params.rankType === "gmv"
                                     ? "交易总量榜"
                                     : "已识别榜单"}
-                                  {connection.profiles.length > 1
+                                  {sources.length > 1
                                     ? ` · 条件组 ${i + 1}`
                                     : ""}
                                 </option>
@@ -622,7 +672,7 @@ function App() {
                       <div className="sync-note">
                         <Link2 size={13} />
                         <span>
-                          类目与榜单条件来自生意参谋 时间周期在本地切换
+                          类目和时间可在本地选择 其他榜单条件来自生意参谋
                           未识别的入口需在原页面打开一次
                         </span>
                       </div>
@@ -661,7 +711,7 @@ function App() {
                                     {profile.page_key
                                       ? "已识别分页参数"
                                       : "分页待验证"}{" "}
-                                    · 首批 {profile.sample_count} 件商品
+                                    · 首批 {profile.sample_count} {entity === "shop" ? "家店铺" : "件商品"}
                                   </p>
                                 </>
                               ) : (
@@ -701,7 +751,7 @@ function App() {
                                   selected.status}
                               </strong>
                               <span>
-                                {selected.count} 件商品
+                                {selected.count} {previewShop ? "家店铺" : "件商品"}
                                 <span className="dot-divider">·</span>
                                 {selected.pages} 页
                               </span>
@@ -742,7 +792,7 @@ function App() {
                       <div className="results-heading">
                         <div>
                           <h2>
-                            商品明细
+                            {previewShop ? "店铺明细" : "商品明细"}
                             {selected && (
                               <span className="number-badge">
                                 {selected.count}
@@ -751,15 +801,15 @@ function App() {
                           </h2>
                           <p>
                             {selected
-                              ? `${dateLabel(selected.profile)} · ${niceTime(selected.created_at)} 采集 · ${selected.profile.period?.kind || "区间数据保留平台原文"}`
+                              ? `${categoryLabel(selected.profile)} · ${dateLabel(selected.profile)} · ${niceTime(selected.created_at)} 采集 · ${selected.profile.period?.kind || "区间数据保留平台原文"}`
                               : "连接后读取真实榜单 支持预览和 Excel 导出"}
                           </p>
                         </div>
                         <label className="search-field">
                           <Search size={15} />
                           <input
-                            aria-label="搜索已采集商品"
-                            placeholder="搜索商品或店铺"
+                            aria-label={previewShop ? "搜索已采集店铺" : "搜索已采集商品"}
+                            placeholder={previewShop ? "搜索店铺名称或ID" : "搜索商品或店铺"}
                             value={query}
                             disabled={!selected?.count}
                             onChange={(e) => {
@@ -782,9 +832,9 @@ function App() {
                           <thead>
                             <tr>
                               <th className="rank-col">排名</th>
-                              <th className="product-col">商品</th>
-                              <th>店铺</th>
-                              <th>商品关键词</th>
+                              <th className="product-col">{previewShop ? "店铺" : "商品"}</th>
+                              <th>{previewShop ? "店铺类型" : "店铺"}</th>
+                              <th>{previewShop ? "销售商品数" : "商品关键词"}</th>
                               <th className="number-col">
                                 支付买家数
                                 <CircleHelp
@@ -803,7 +853,7 @@ function App() {
                               {items.map((item, i) => (
                                 <motion.tr
                                   layout="position"
-                                  key={`${selectedId}:${item.item_id || item.product_url || i}`}
+                                  key={`${selectedId}:${item.item_id || item.shop_id || item.shop_url || item.product_url || i}`}
                                   initial={{ opacity: 0 }}
                                   animate={{ opacity: 1 }}
                                   exit={{ opacity: 0, y: reduced ? 0 : -3 }}
@@ -840,27 +890,27 @@ function App() {
                                       <div>
                                         <span
                                           className="product-title"
-                                          title={item.title || undefined}
+                                          title={(previewShop ? item.shop_name : item.title) || undefined}
                                         >
-                                          {item.title || "商品名称未返回"}
+                                          {previewShop ? (safeLink(item.shop_url) ? <a href={item.shop_url!} target="_blank" rel="noreferrer">{item.shop_name || "店铺名称未返回"}</a> : item.shop_name || "店铺名称未返回") : item.title || "商品名称未返回"}
                                         </span>
                                         <small>
-                                          {item.item_id || "商品 ID 未返回"}
+                                          {previewShop ? (item.shop_id ? `店铺 ID ${item.shop_id}` : item.seller_id ? `卖家 ID ${item.seller_id}` : "店铺标识未返回") : item.item_id || "商品 ID 未返回"}
                                         </small>
                                       </div>
                                     </div>
                                   </td>
                                   <td>
                                     <span className="shop-name">
-                                      {item.shop_name || "—"}
+                                      {previewShop ? item.shop_type || "—" : item.shop_name || "—"}
                                     </span>
                                     <small className="shop-type">
-                                      {item.shop_type || ""}
+                                      {previewShop ? "" : item.shop_type || ""}
                                     </small>
                                   </td>
                                   <td>
                                     <span className="keywords">
-                                      {item.keywords || "—"}
+                                      {(previewShop ? item.sale_items : item.keywords) || "—"}
                                     </span>
                                   </td>
                                   <td className="number-cell">
@@ -870,13 +920,13 @@ function App() {
                                     {item.visitors || "—"}
                                   </td>
                                   <td>
-                                    {safeLink(item.product_url) && (
+                                    {safeLink(previewShop ? item.shop_url : item.product_url) && (
                                       <a
-                                        href={item.product_url!}
+                                        href={(previewShop ? item.shop_url : item.product_url)!}
                                         target="_blank"
                                         rel="noreferrer"
                                         className="row-link"
-                                        aria-label={`查看商品 ${item.title || item.item_id}`}
+                                        aria-label={previewShop ? `查看店铺 ${item.shop_name || item.shop_id}` : `查看商品 ${item.title || item.item_id}`}
                                       >
                                         <ArrowUpRight size={16} />
                                       </a>
@@ -909,7 +959,7 @@ function App() {
                             ) : selected?.count ? (
                               <>
                                 <Search size={30} />
-                                <h3>没有匹配的商品</h3>
+                                <h3>{previewShop ? "没有匹配的店铺" : "没有匹配的商品"}</h3>
                                 <p>试试其他商品名称或店铺关键词</p>
                                 <Button
                                   variant="outline"
@@ -931,9 +981,9 @@ function App() {
                                 </div>
                                 <h3>
                                   {activeTask(selected)
-                                    ? "正在读取第一批商品"
+                                    ? (previewShop ? "正在读取第一批店铺" : "正在读取第一批商品")
                                     : selected?.status === "completed"
-                                      ? "该周期未返回商品数据"
+                                      ? (previewShop ? "该周期未返回店铺数据" : "该周期未返回商品数据")
                                       : "你的下一份市场榜单 从这里开始"}
                                 </h3>
                                 <p>
@@ -961,7 +1011,7 @@ function App() {
                         <span>
                           <Database size={13} />
                           {selected
-                            ? `已存 ${selected.count} 件`
+                            ? `已存 ${selected.count} ${previewShop ? "家店铺" : "件商品"}`
                             : "暂无采集数据"}
                           <span className="dot-divider">·</span>仅保存在本机
                         </span>
@@ -1035,7 +1085,7 @@ function App() {
                               )}
                             </span>
                             <div className="history-copy">
-                              <strong>{categoryLabel(task.profile)}</strong>
+                              <strong>{entityOf(task.profile) === "shop" ? "店铺榜" : "商品榜"} · {categoryLabel(task.profile)}</strong>
                               <p>
                                 {dateLabel(task.profile)}
                                 <span className="dot-divider">·</span>
@@ -1048,7 +1098,7 @@ function App() {
                               {statusLabel[task.status]}
                             </span>
                             <span className="history-count">
-                              {task.count} 件<span>{task.pages} 页</span>
+                              {task.count} {entityOf(task.profile) === "shop" ? "家店铺" : "件商品"}<span>{task.pages} 页</span>
                             </span>
                             <Button
                               variant="ghost"
@@ -1076,7 +1126,7 @@ function App() {
                           <h3>还没有采集记录</h3>
                           <p>完成第一次榜单采集后 任务会保存在这里</p>
                           <Button onClick={() => setView("rank")}>
-                            前往商品榜单
+                            前往市场榜单
                             <ArrowRight size={15} />
                           </Button>
                         </div>
@@ -1096,6 +1146,13 @@ function App() {
                       </span>
                     </div>
                     <section className="settings-panel">
+                      <div className="browser-settings">
+                        <h2>固定取数浏览器</h2>
+                        <p>{connection.browser_instance ? `当前插件编号 ${connection.browser_instance}` : "识别成功后自动记住浏览器 多个扩展在线时由你选择"}</p>
+                        <Button variant="outline" disabled={checking || busy || !!running} onClick={() => { setView("rank"); chooseBrowser(""); }}>
+                          <Monitor size={16} />重新选择浏览器
+                        </Button>
+                      </div>
                       <SetupContent />
                     </section>
                     <section className="privacy-notes">

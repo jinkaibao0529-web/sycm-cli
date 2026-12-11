@@ -9,21 +9,25 @@ async function handleMarket(job) {
     const tabs = await chrome.tabs.query({ url: 'https://sycm.taobao.com/*' });
     const cacheKey='market_profiles:'+who.uid;
     const saved=(await chrome.storage.local.get(cacheKey))[cacheKey]||[];
+    const categoryKey='market_categories:'+who.uid;
+    const savedCategories=(await chrome.storage.local.get(categoryKey))[categoryKey]||[];
+    const categories=new Map(savedCategories.map(c=>[c.id,c]));
     const results = [];
     const diagnostics = [];
     for (const tab of tabs) {
       if (tab.url?.endsWith('/robots.txt')) continue;
       await chrome.scripting.executeScript({target:{tabId:tab.id},world:'MAIN',files:['market-observer.js']});
       const [result] = await chrome.scripting.executeScript({
-        target: { tabId: tab.id }, world: 'MAIN', args: [job.market,saved],
-        func: async (command,cached) => {
+        target: { tabId: tab.id }, world: 'MAIN', args: [job.market,saved,savedCategories],
+        func: async (command,cached,cachedCategories) => {
           const source = window.__sycmMarket;
           if(source?.restore)source.restore(cached);
-          const diag = {page:location.origin+location.pathname,observer:!!source,requests:performance.getEntriesByType('resource').map(x=>{try{return new URL(x.name)}catch{return null}}).filter(u=>u&&u.origin===location.origin&&/json|rank|market/.test(u.pathname)).slice(-25).map(u=>u.pathname),observations:source?.observations||[]};
+          if(source?.restoreCategories)source.restoreCategories(cachedCategories);
+          const diag = {page:location.origin+location.pathname,observer:!!source,observer_version:source?.version,requests:performance.getEntriesByType('resource').map(x=>{try{return new URL(x.name)}catch{return null}}).filter(u=>u&&u.origin===location.origin&&/json|rank|market/.test(u.pathname)).slice(-25).map(u=>u.pathname),observations:source?.observations||[]};
           if (!source) return { profiles: [], diagnostic:diag };
-          if (command.op === 'inspect') return { profiles: source.inspect(), diagnostic:diag };
+          if (command.op === 'inspect') { await source.refreshCategories?.(); return { profiles: source.inspect(), categories:source.categoryOptions?.()||[], diagnostic:diag }; }
           if (!source.captures.some(c => c.id === command.capture_id)) return null;
-          try { return await source.page(command.capture_id, command.page, command.signature,command.date_range); }
+          try { return await source.page(command.capture_id, command.page, command.signature,command.date_range,command.category_id); }
           catch (error) { return { error: error.message }; }
         },
       });
@@ -33,6 +37,7 @@ async function handleMarket(job) {
         return { id: job.id, market: result.result, who, ...(who.uid !== after.uid ? { whoAfter: after } : {}) };
       }
       if (result?.result?.profiles) results.push(...result.result.profiles);
+      for(const c of result?.result?.categories||[]) categories.set(c.id,c);
       if (result?.result?.diagnostic) diagnostics.push(result.result.diagnostic);
     }
     if (job.market.op === 'page') throw Error('未找到原市场榜单页面 请保持标签页打开并重新识别');
@@ -40,13 +45,13 @@ async function handleMarket(job) {
     if(who.uid===after.uid){
       // Only metadata from inspect is persisted. No body, request URL or token value.
       const merged=new Map(saved.map(p=>[p.signature,p]));
-      for(const p of results)merged.set(p.signature,p);
-      await chrome.storage.local.set({[cacheKey]:[...merged.values()].slice(-128)});
+      for(const p of results){const {category_options,category_loading,...metadata}=p;merged.set(p.signature,metadata);}
+      await chrome.storage.local.set({[cacheKey]:[...merged.values()].slice(-128),[categoryKey]:[...categories.values()].slice(-5000)});
     }
     return {
       id: job.id, who, ...(who.uid !== after.uid ? { whoAfter: after } : {}),
-      market: { profiles: results, diagnostics, page_open: tabs.some(t => !t.url?.endsWith('/robots.txt')),
-        message: results.length ? '已识别市场商品榜请求 可开始采集' : '取数桥已连接 请刷新市场商品榜并翻页一次 然后重新识别' },
+      market: { profiles: results, categories:[...categories.values()], diagnostics, page_open: tabs.some(t => !t.url?.endsWith('/robots.txt')),
+        message: results.length ? '已识别市场榜单请求 可开始采集' : '取数桥已连接 请刷新市场排行页面并翻页一次 然后重新识别' },
     };
   } catch (error) {
     return { id: job.id, who, error: String(error.message || '市场榜单读取失败') };

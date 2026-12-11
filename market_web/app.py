@@ -37,6 +37,12 @@ class TaskInput(BaseModel):
     profile_id: str = Field(min_length=1, max_length=100)
     period_mode: Literal['realtime', 'recent7', 'recent30', 'day', 'week', 'month'] | None = None
     anchor_date: str | None = Field(default=None, max_length=10)
+    category_id: str | None = Field(default=None, pattern=r'^[0-9]{1,24}$')
+
+
+class BrowserInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    browser_instance: str | None = Field(default=None, pattern=r'^[a-zA-Z0-9_-]{0,64}$')
 
 
 class Coordinator:
@@ -45,42 +51,54 @@ class Coordinator:
         self.connection = {'ok': False, 'status': 'idle', 'message': '尚未检查浏览器连接', 'profiles': []}
         self.profiles = {}
         self.sources = {}
+        self.categories = {}
         self.process = None
         self.probing = False
 
     def is_active(self):
         return self.process is not None and self.process.poll() is None
 
-    def launch_probe(self):
+    def launch_probe(self, browser_instance=None):
         with self.lock:
             if self.is_active() or self.probing:
                 raise HTTPException(409, '正在读取浏览器 请等待当前操作完成')
             self.probing = True
             self.profiles = {}
             self.sources = {}
+            self.categories = {}
             self.connection = {'ok': False, 'status': 'checking', 'message': '正在等待浏览器取数桥', 'profiles': []}
-        threading.Thread(target=self._probe, daemon=True).start()
+        from .browsers import remembered
+        threading.Thread(target=self._probe, args=(remembered() if browser_instance is None else browser_instance,), daemon=True).start()
 
-    def _probe(self):
+    def _probe(self, browser_instance=''):
         try:
-            result = subprocess.run(worker_command('probe'), cwd=PROJECT, env={**os.environ, 'PYTHONUTF8': '1'},
+            result = subprocess.run(worker_command('probe'), cwd=PROJECT, env={**os.environ, 'PYTHONUTF8': '1', 'MARKET_BROWSER_INSTANCE': browser_instance},
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', timeout=105,
                                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             lines = [s for s in result.stdout.splitlines() if s.startswith('{')]
             data = json.loads(lines[-1]) if lines else {'ok': False, 'message': '连接检查未完成 请重试', 'profiles': []}
+            if data.get('ok') and data.get('browser_instance'):
+                from .browsers import remember
+                remember(data['browser_instance'])
             with self.lock:
                 self.profiles = {p['id']: p for p in data.get('profiles', [])}
+                self.categories = {c['id']: c for c in data.get('categories', []) if isinstance(c, dict) and isinstance(c.get('id'), str) and c['id'].isdigit() and isinstance(c.get('name'), str)}
+                for p in self.profiles.values():
+                    cat = p.get('params', {}).get('cateId') or p.get('params', {}).get('categoryId')
+                    if cat and str(cat) not in self.categories:
+                        name = p.get('params', {}).get('cateName') or p.get('params', {}).get('categoryName') or f'类目 {cat}'
+                        self.categories[str(cat)] = {'id': str(cat), 'name': name, 'label': name}
                 from .periods import source_groups
                 self.sources = source_groups(list(self.profiles.values()))
                 visible = [{**{k: v for k, v in p.items() if k != 'account_key'}, 'id': key} for key, p in self.sources.items()]
-                self.connection = {**data, 'profiles': visible, 'status': 'ready' if self.profiles else 'connected' if data.get('ok') else 'offline'}
+                self.connection = {**data, 'profiles': visible, 'categories': list(self.categories.values()), 'status': 'ready' if self.profiles else 'connected' if data.get('ok') else 'offline'}
         except Exception:
             with self.lock:
                 self.connection = {'ok': False, 'status': 'offline', 'message': '连接超时 请检查 Chrome 与取数桥扩展', 'profiles': []}
         finally:
             self.probing = False
 
-    def create(self, profile_id, period_mode=None, anchor_date=None):
+    def create(self, profile_id, period_mode=None, anchor_date=None, category_id=None):
         with self.lock:
             if self.is_active() or self.probing:
                 raise HTTPException(409, '已有任务正在执行')
@@ -95,12 +113,23 @@ class Coordinator:
                     profile = select(list(self.profiles.values()), profile, period_mode, anchor_date)
                 except ValueError as error:
                     raise HTTPException(422, str(error)) from None
+            if category_id is not None:
+                import copy
+                category = self.categories.get(category_id)
+                key = next((k for k in ('cateId', 'categoryId') if k in profile.get('params', {})), None)
+                if not category or not key:
+                    raise HTTPException(422, '类目尚未从平台识别 请打开平台类目选择器后重新识别')
+                profile = copy.deepcopy(profile)
+                profile['params'][key] = category_id
+                profile['params']['cateName'] = category['name']
+                profile['category_label'] = category.get('label') or category['name']
+                profile['request_category_id'] = category_id
             task_id = uuid.uuid4().hex
             with connect() as c:
                 c.execute('INSERT INTO tasks(id,status,created_at,updated_at,profile,total) VALUES (?,?,?,?,?,?)',
                           (task_id, 'queued', now(), now(), json.dumps(profile, ensure_ascii=False), profile.get('total')))
             try:
-                self.process = subprocess.Popen(worker_command('collect', task_id), cwd=PROJECT, env={**os.environ, 'PYTHONUTF8': '1'},
+                self.process = subprocess.Popen(worker_command('collect', task_id), cwd=PROJECT, env={**os.environ, 'PYTHONUTF8': '1', 'MARKET_BROWSER_INSTANCE': profile.get('browser_instance') or ''},
                                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             except Exception:
@@ -157,7 +186,7 @@ def create_app():
 
     @app.get('/api/session')
     def session():
-        return {'token': csrf, 'version': '0.2.2', 'local_only': True}
+        return {'token': csrf, 'version': '0.3.0', 'local_only': True}
 
     @app.get('/api/health')
     def health():
@@ -176,13 +205,13 @@ def create_app():
         return {'periods': catalog(list(coordinator.profiles.values()), base)}
 
     @app.post('/api/connection/check', status_code=202)
-    def check():
-        coordinator.launch_probe()
+    def check(selection: BrowserInput | None = None):
+        coordinator.launch_probe(selection.browser_instance if selection else None)
         return coordinator.connection
 
     @app.get('/api/setup')
     def setup():
-        return {'extension_path': str(EXTENSION), 'extension_version': '1.0.0',
+        return {'extension_path': str(EXTENSION), 'extension_version': '1.1.1',
                 'platform_url': 'https://sycm.taobao.com/', 'steps': [
                     '在 Chrome 扩展程序页开启开发者模式', '加载本工具附带的 extension/unpacked 文件夹',
                     '登录生意参谋 打开市场排行的商品页', '刷新页面并翻页一次 然后点击识别榜单']}
@@ -195,7 +224,7 @@ def create_app():
 
     @app.post('/api/tasks', status_code=201)
     def create_task(data: TaskInput):
-        return coordinator.create(data.profile_id, data.period_mode, data.anchor_date)
+        return coordinator.create(data.profile_id, data.period_mode, data.anchor_date, data.category_id)
 
     @app.get('/api/tasks/{task_id}')
     def task(task_id: str):
@@ -227,7 +256,7 @@ def create_app():
     def export(task_id: str):
         t = require_task(task_id)
         if not t['count'] or t['status'] in ACTIVE:
-            raise HTTPException(409, '任务结束且有商品数据后即可导出')
+            raise HTTPException(409, '任务结束且有榜单数据后即可导出')
         from .xlsx import workbook
         content = workbook(t)
         from .export_name import content_disposition

@@ -2,7 +2,7 @@
 // Request URLs (including anti-CSRF parameters) stay in page memory, never local storage.
 (() => {
   const previous = window.__sycmMarket;
-  if (previous?.version === 4) return;
+  if (previous?.version === 10) return;
   const MAX_CAPTURES = 128;
   const blocked = /(^|[/.])(add|create|update|delete|remove|save|submit|cancel|set|edit|upload|apply|bind|unbind)([/.]|$)/i;
   const sensitive = /token|cookie|session|csrf|secret|password|sign|^_$|^t$/i;
@@ -25,14 +25,39 @@
     return null;
   }
 
-  function findRows(value, path = [], depth = 0) {
+  const shopRow = r => r && typeof r === 'object' &&
+    (r.shopId != null || r.sellerId != null || r.userId != null || r.shop?.shopId != null || r.shop?.id != null || r.shop?.userId != null) &&
+    (r.shopName != null || r.shopTitle != null || r.sellerNick != null || r.shop?.title != null || r.shop?.name != null || r.title != null);
+  const kindOf = url => /shop|seller|store/i.test(url.pathname) ? 'shop' : 'item';
+  const rowOf = kind => kind === 'shop' ? shopRow : itemRow;
+  function categoryRows(value, trail = [], depth = 0) {
+    if (!value || typeof value !== 'object' || depth > 9) return;
+    if (Array.isArray(value)) {
+      if(value.length>=3 && /^[0-9]{1,24}$/.test(String(value[0])) && typeof value[2]==='string' && value[2].trim()) {
+        const id=String(value[0]);
+        window.__sycmMarket.categories.set(id,{id,name:value[2].trim(),label:value[2].trim(),parent_id:String(value[1]??'')});
+        return;
+      }
+      for (const node of value) categoryRows(node, trail, depth + 1); return;
+    }
+    const id = unbox(value.cateId ?? value.categoryId ?? value.catId ?? value.id ?? value.value);
+    const name = unbox(value.cateName ?? value.categoryName ?? value.catName ?? value.name ?? value.label);
+    let next = trail;
+    if (id != null && typeof name === 'string' && name.trim() && /^[0-9]{1,24}$/.test(String(id))) {
+      next = [...trail, name.trim()];
+      window.__sycmMarket.categories.set(String(id), {id:String(id),name:name.trim(),label:next.join(' / ')});
+    }
+    for (const [key, child] of Object.entries(value)) if (child && typeof child === 'object' && !['parent','parentNode'].includes(key)) categoryRows(child, next, depth + 1);
+  }
+
+  function findRows(value, path = [], depth = 0, kind = 'item') {
     if (depth > 6 || value == null) return null;
     if (Array.isArray(value)) {
-      return value.length && value.slice(0, 3).every(itemRow) ? { path, rows: value } : null;
+      return value.length && value.slice(0, 3).every(rowOf(kind)) ? { path, rows: value } : null;
     }
     if (typeof value !== 'object') return null;
     for (const [key, next] of Object.entries(value)) {
-      const found = findRows(next, [...path, key], depth + 1);
+      const found = findRows(next, [...path, key], depth + 1, kind);
       if (found) return found;
     }
     return null;
@@ -55,7 +80,7 @@
   function accepted(url) {
     return url.origin === 'https://sycm.taobao.com' &&
       /^\/(mc|market)\//.test(url.pathname) && /(?:rank|ranking)/i.test(url.pathname) &&
-      /item|product/i.test(url.pathname) && !blocked.test(url.pathname);
+      /item|product|shop|seller|store/i.test(url.pathname) && !blocked.test(url.pathname);
   }
 
   function signature(url) {
@@ -64,15 +89,22 @@
     return u.pathname + '?' + new URLSearchParams(entries.sort((a, b) => a[0].localeCompare(b[0])));
   }
 
+  function shape(value, depth=0) {
+    if(depth>3 || value == null) return typeof value;
+    if(Array.isArray(value)) return value.slice(0,4).map(v=>shape(v,depth+1));
+    if(typeof value !== 'object') return typeof value;
+    return Object.fromEntries(Object.entries(value).slice(0,25).map(([k,v])=>[k,shape(v,depth+1)]));
+  }
   function remember(urlString, body) {
     try {
       const url = new URL(urlString, location.href);
       if (url.origin === location.origin && /^\/(mc|market)\//.test(url.pathname)) {
-        const summary = {path:url.pathname,type:typeof body?.data,keys:Object.keys(body||{}).slice(0,12),dataKeys:body?.data&&typeof body.data==='object'?Object.keys(body.data).slice(0,15):[]};
+        const summary = {shape:shape(body?.data),code:typeof body?.code === "number" ? body.code : undefined,path:url.pathname,type:typeof body?.data,keys:Object.keys(body||{}).slice(0,12),dataKeys:body?.data&&typeof body.data==='object'?Object.keys(body.data).slice(0,15):[]};
         window.__sycmMarket.observations = [...window.__sycmMarket.observations.filter(x=>x.path!==summary.path),summary].slice(-25);
       }
+      if (url.origin === location.origin && /cate|category/i.test(url.pathname) && !blocked.test(url.pathname)) categoryRows(body);
       if (!accepted(url)) return;
-      const found = findRows(body);
+      const found = findRows(body, [], 0, kindOf(url));
       if (!found) return;
       const sig = signature(url);
       const pageKey = pageNames.find(k => url.searchParams.has(k)) || null;
@@ -92,16 +124,46 @@
 
   const originalFetch = window.fetch;
   const state = window.__sycmMarket = {
-    captures: previous?.captures || [], observations: previous?.observations || [], version: 4,
+    categories: previous?.categories || new Map(),
+    captures: previous?.captures || [], observations: previous?.observations || [], version: 10,
+    refreshCategories() {
+      if(this.categoryRefresh) return this.categoryRefresh;
+      const resources=typeof performance === 'undefined' ? [] : performance.getEntriesByType('resource');
+      const urls=new Map();
+      for(const r of resources) try {
+        const u=new URL(r.name,location.href);
+        if(u.origin===location.origin && /^\/(mc|market|common)\//.test(u.pathname) && /cateInfo|category|cateTree/i.test(u.pathname) && !blocked.test(u.pathname)) urls.set(u.pathname,u.href);
+      } catch(_) {}
+      this.categoryLoading=urls.size>0;
+      this.categoryRefresh=Promise.all([...urls.values()].slice(-3).map(async url=>{
+        try {
+          const response=await originalFetch.call(window,url,{credentials:'include',signal:AbortSignal.timeout(8000)});
+          if(response.ok) { const body=await response.json(); remember(url,body); }
+        } catch(_) {}
+      })).finally(()=>{this.categoryLoading=false;});
+      return this.categoryRefresh;
+    },
     inspect() {
-      return this.captures.map(c => ({
-        id: c.id, signature: c.signature, path: c.path, params: c.params,
+      void this.refreshCategories();
+      return this.captures.map((c,i) => ({
+        ...(i===0 ? {category_options:this.categoryOptions(),category_loading:!!this.categoryLoading} : {}),
+        id: c.id, signature: c.signature, path: c.path, params: c.params, entity_type: kindOf(new URL(c.url)),
         captured_at: c.capturedAt, page_key: c.pageKey, source_page: c.sourcePage,
         rows_path: c.rowsPath, page_base: c.pageBase ?? 1,
         token_names: [...new URL(c.url).searchParams.keys()].filter(k=>['token','_tb_token_'].includes(k)),
         sample_count: c.body ? c.rowsPath.reduce((o, k) => o?.[k], c.body)?.length || 0 : c.sampleCount || 0,
         total: c.body ? totalOf(c.body, c.rowsPath) : c.total ?? null,
       }));
+    },
+    categoryOptions() {
+      for (const c of this.captures) {
+        const id = c.params.cateId ?? c.params.categoryId;
+        if (id != null && !this.categories.has(String(id))) this.categories.set(String(id), {id:String(id),name:c.params.cateName || c.params.categoryName || '类目 '+id,label:c.params.cateName || c.params.categoryName || '类目 '+id});
+      }
+      return [...this.categories.values()];
+    },
+    restoreCategories(categories) {
+      for (const c of categories || []) if (/^[0-9]{1,24}$/.test(c.id) && typeof c.name === 'string' && typeof c.label === 'string') this.categories.set(c.id, {id:c.id,name:c.name,label:c.label});
     },
     restore(profiles) {
       for (const p of profiles) {
@@ -120,12 +182,12 @@
       }
       this.captures=this.captures.slice(0,MAX_CAPTURES);
     },
-    async page(id, page, expectedSignature, dateRange) {
+    async page(id, page, expectedSignature, dateRange, categoryId) {
       const c = this.captures.find(c => c.id === id);
       if (!c || c.signature !== expectedSignature) throw Error('页面来源已变化 请重新识别市场榜单');
       if (!Number.isSafeInteger(page) || page < 1 || page > 10000) throw Error('页码无效');
       const url = new URL(c.url);
-      if (!accepted(url)) throw Error('只允许已识别的市场商品只读请求');
+      if (!accepted(url)) throw Error('只允许已识别的市场榜单只读请求');
       if(dateRange!=null){
         if(!/^\d{4}-\d{2}-\d{2}\|\d{4}-\d{2}-\d{2}$/.test(dateRange))throw Error('统计区间无效');
         const [start,end]=dateRange.split('|');
@@ -138,6 +200,13 @@
         if(end>today||(kind!=='today'&&end===today))throw Error('统计周期尚未结束');
         if(kind==='today'&&end!==today)throw Error('实时统计日已变化 请重新开始实时采集');
         url.searchParams.set('dateRange',dateRange);
+      }
+      if (categoryId != null) {
+        const category = this.categories.get(String(categoryId));
+        const key = ['cateId','categoryId'].find(k => url.searchParams.has(k));
+        if (!category || !key) throw Error('类目尚未从平台识别 请打开平台类目选择器后重新识别');
+        url.searchParams.set(key,String(categoryId));
+        for (const name of ['cateName','categoryName']) if(url.searchParams.has(name))url.searchParams.set(name,category.name);
       }
       const csrfCookie=document.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith('_tb_token_='));
       if(csrfCookie){const token=csrfCookie.slice('_tb_token_='.length);for(const k of ['token','_tb_token_'])if(url.searchParams.has(k))url.searchParams.set(k,token);}
@@ -159,12 +228,12 @@
       }
       if (!response.ok || body.success === false || (body.code != null && !['0', '200'].includes(String(body.code)))) throw Error(explainedFailure(body)||'平台拒绝此次查询 未提供明确原因 请更换日期或稍后重试');
       const rows = c.rowsPath.reduce((o, k) => o?.[k], body);
-      if (!Array.isArray(rows) || rows.some(r => !itemRow(r))) throw Error(explainedFailure(body)||'市场榜单结构变化 需要重新适配');
+      if (!Array.isArray(rows) || rows.some(r => !rowOf(kindOf(url))(r))) throw Error(explainedFailure(body)||'市场榜单结构变化 需要重新适配');
       const total = totalOf(body, c.rowsPath);
       if(page===1&&dateRange)remember(url.href,body);
       let hasMore = null;
       for (const parent of [body, body.data]) if (typeof parent?.hasMore === 'boolean') hasMore = parent.hasMore;
-      return { rows, total, has_more: hasMore, page_key: c.pageKey };
+      return { rows, total, has_more: hasMore, page_key: c.pageKey, applied_category_id:url.searchParams.get('cateId')||url.searchParams.get('categoryId'), applied_date_range:url.searchParams.get('dateRange'), entity_type:kindOf(url) };
     },
   };
   window.fetch = async function(input, init) {
@@ -173,7 +242,7 @@
     if (method.toUpperCase() === 'GET') {
       try {
         const u = new URL(input instanceof Request ? input.url : input, location.href);
-        if (u.origin === location.origin && /^\/(mc|market)\//.test(u.pathname)) response.clone().json().then(body => remember(u.href, body)).catch(() => {});
+        if (u.origin === location.origin && (/^\/(mc|market)\//.test(u.pathname) || /cate|category/i.test(u.pathname))) response.clone().json().then(body => remember(u.href, body)).catch(() => {});
       } catch (_) {}
     }
     return response;

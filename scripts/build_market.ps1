@@ -6,6 +6,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Frontend install failed' }
     & npm.cmd --prefix frontend run build
     if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
+    & .venv/Scripts/python.exe scripts/render_market_manual.py
+    if ($LASTEXITCODE -ne 0) { throw 'Manual render failed' }
     $env:PYTHONUTF8 = '1'
     & .venv/Scripts/python.exe -m PyInstaller --noconfirm --clean --name MarketWorkbench --onedir --console --add-data 'frontend/dist;frontend/dist' --collect-submodules uvicorn --collect-all curl_cffi run_market.py
     if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }

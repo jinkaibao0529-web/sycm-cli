@@ -48,7 +48,7 @@ test("actual local service renders on desktop and narrow screens", async ({
     page.getByRole("heading", { name: "连接与设置", exact: true }),
   ).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "商品榜单", exact: true }).click();
+  await page.getByRole("button", { name: "市场榜单", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "市场商品榜", exact: true }),
   ).toBeVisible();

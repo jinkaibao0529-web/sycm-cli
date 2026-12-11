@@ -1,10 +1,14 @@
 # 生意参谋 sycm-cli
 
-## 本 fork 新增 Windows 本地市场商品榜工具
+## 本 fork 新增 Windows 本地市场榜单工具
 
 提供独立本地网站、浏览器连接引导、真实市场商品榜识别、全部可访问页采集、取消、预览搜索、任务记录和 Excel 导出。日常使用不需要 Agent 或模型 API。
 
-使用方法见 [本地工具说明](docs/本地工具使用说明.md) 或 [飞书新手手册](https://waiunuasu7d.feishu.cn/docx/S2kXdj1pxodFUyxQISEcgje7nWb)。[下载 Windows v0.2.2](https://github.com/jinkaibao0529-web/sycm-cli/releases/tag/v0.2.2)，完整解压后双击 `MarketWorkbench.exe`；发布包内 `使用说明.html` 可直接打开阅读。开发启动 `python run_market.py`。新增市场榜功能通过 1.0.0 扩展读取用户实际市场页面中的只读请求；筛选条件在生意参谋设置后同步。真实数据、Cookie、运行数据库和 HAR 不进入仓库。
+使用方法见 [本地工具说明](docs/本地工具使用说明.md) 。[飞书新手手册](https://waiunuasu7d.feishu.cn/docx/S2kXdj1pxodFUyxQISEcgje7nWb)本次在线更新待恢复授权，v0.3.0请优先使用本地说明。[下载 Windows v0.3.0](https://github.com/jinkaibao0529-web/sycm-cli/releases/tag/v0.3.0)，完整解压后双击 `MarketWorkbench.exe`；发布包内 `使用说明.html` 可直接打开阅读。开发启动 `python run_market.py`。新增市场榜功能通过 1.1.1 扩展读取用户实际市场页面中的只读请求；筛选条件在生意参谋设置后同步。真实数据、Cookie、运行数据库和 HAR 不进入仓库。
+
+v0.3.0 新增市场排行的店铺榜，支持按已识别的独立时间入口选择历史日期、类目选择、预览和Excel导出。店铺链接可直接点击，Excel链接为原生超链接；店铺ID、卖家ID分别保留，平台缺失字段留空。类目来自账号实际返回的类目资料，不猜测接口或权限。商品与店铺模板、预览和任务范围分别保存。
+
+移植上游1.6.1的浏览器实例定向派发与重连修复，适配本地市场榜：多个取数桥在线时明确选择并记住浏览器；任务固定该实例；另一实例连接不重复派发当前请求；过期请求从队列清理。扩展实际请求的日期或类目与任务不符时立即停止。迁移说明见 [上游同步记录](docs/upstream-sync.md)。
 
 v0.2.2 导出文件名按任务固定的统计周期和日期生成，实时使用任务创建时的北京时间，部分任务注明“部分结果”。历史任务重新导出沿用新规则，中文文件名通过标准UTF-8下载响应提供。工作簿继续使用原生超链接。
 

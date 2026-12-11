@@ -243,3 +243,45 @@ test("risk words in a successful product title are not permission errors", async
   );
   assert.equal(result.rows[0].itemTitle, "验证码产品");
 });
+
+
+test("shop rankings use their own rows and keep the requested historical period", async () => {
+  const h=harness();
+  h.setReply({body:{data:{data:[{shopId:"123",shop:{title:"店铺",userId:"999"},uv:{value:"1万 ~ 2万"}}],total:1}}});
+  await h.w.fetch("https://sycm.taobao.com/mc/mq/mkt/shop/offline/rank.json?page=1&cateId=1&dateType=month&dateRange=2020-01-01%7C2020-01-31");
+  await new Promise(r=>setImmediate(r));
+  const c=h.w.__sycmMarket.inspect()[0];
+  assert.equal(c.entity_type,"shop");
+  const result=await h.w.__sycmMarket.page(c.id,1,c.signature,"2020-02-01|2020-02-29");
+  assert.equal(result.rows[0].shopId,"123");
+  assert.equal(new URL(h.requests.at(-1)).searchParams.get("dateRange"),"2020-02-01|2020-02-29");
+  h.setReply({body:{data:{data:[{itemId:"1",itemTitle:"商品"}],total:1}}});
+  await assert.rejects(()=>h.w.__sycmMarket.page(c.id,1,c.signature,"2020-02-01|2020-02-29"),/结构变化/);
+});
+
+test("platform category trees enable fixed category overrides without inventing IDs", async () => {
+  const h=harness();
+  await h.w.fetch("https://sycm.taobao.com/mc/mq/item/rank.json?page=1&cateId=1&dateType=day&dateRange=2020-01-01%7C2020-01-01");
+  await new Promise(r=>setImmediate(r));
+  h.c=h.w.__sycmMarket.inspect()[0];
+  h.setReply({body:{data:[{id:1,name:"父类",children:[{id:2,name:"子类"}]}]}});
+  await h.w.fetch("https://sycm.taobao.com/common/category/tree.json");
+  await new Promise(r=>setImmediate(r));
+  assert(h.w.__sycmMarket.categoryOptions().some(c=>c.id==='2'&&c.label==='父类 / 子类'));
+  h.setReply({body:{data:{data:[{itemId:'1',itemTitle:'商品'}],total:1}}});
+  const result=await h.w.__sycmMarket.page(h.c.id,1,h.c.signature,"2025-01-15|2025-01-15",'2');
+  assert.equal(result.applied_category_id,"2");
+  assert.equal(result.applied_date_range,"2025-01-15|2025-01-15");
+  assert.equal(new URL(h.requests.at(-1)).searchParams.get('cateId'),'2');
+  const before=h.requests.length;
+  await assert.rejects(()=>h.w.__sycmMarket.page(h.c.id,1,h.c.signature,"2025-01-15|2025-01-15",'999'),/类目尚未/);
+  assert.equal(h.requests.length,before);
+});
+
+
+test("actual compressed category response tuples decode IDs and names", async()=>{
+ const h=harness();h.setReply({body:{data:[[124458005,202149521,"类目甲",1],[124386002,201866203,"类目乙",0]]}});
+ await h.w.fetch("https://sycm.taobao.com/mc/common/free/getCateInfo.json");await new Promise(r=>setImmediate(r));
+ const cs=h.w.__sycmMarket.categoryOptions();
+ assert.equal(cs.length,2);assert(cs.some(c=>c.id==='124458005'&&c.name==='类目甲'));
+});

@@ -22,7 +22,8 @@ def source_groups(profiles):
     """Stable business sources, separate from per-period request templates."""
     groups = {}
     for profile in sorted(profiles, key=lambda p: p.get('captured_at', '')):
-        payload = json.dumps({'account': profile.get('account_key'), 'filters': source_filters(profile)}, sort_keys=True)
+        from .data import entity_of
+        payload = json.dumps({'account': profile.get('account_key'), 'entity': entity_of(profile), 'filters': source_filters(profile)}, sort_keys=True)
         key = 'source_' + hashlib.sha256(payload.encode()).hexdigest()[:24]
         groups[key] = profile
     return groups
@@ -52,9 +53,10 @@ def same_filters(a, b):
 
 
 def matching(profiles, base, mode):
+    from .data import entity_of
     found = []
     for p in profiles:
-        if mode_of(p) == mode and same_filters(p, base) and p.get('account_key') == base.get('account_key'):
+        if mode_of(p) == mode and entity_of(p) == entity_of(base) and same_filters(p, base) and p.get('account_key') == base.get('account_key'):
             try:
                 bounds(p)
                 found.append(p)

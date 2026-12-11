@@ -23,6 +23,32 @@ FIELDS = {
     'image_url': ('商品图片链接', ('picUrl', 'pictUrl', 'itemPicUrl', 'imageUrl', 'item.picUrl', 'item.pictUrl')),
 }
 
+SHOP_FIELDS = {
+    'rank': ('排名', ('rank', 'rankNum', 'ranking', 'order', 'cateRankId', 'shopRankId')),
+    'rank_change': ('排名变化', ('rankChange', 'rankDiff', 'rankRise', 'cateRankId.cycleCqc', 'shopRankId.cycleCqc')),
+    'shop_id': ('店铺ID', ('shopId', 'shop.id', 'shop.shopId')),
+    'shop_name': ('店铺名称', ('shopName', 'shopTitle', 'sellerNick', 'shop.title', 'shop.name', 'title')),
+    'shop_type': ('店铺类型', ('shopType', 'shop.type')),
+    'seller_id': ('卖家ID', ('sellerId', 'userId', 'shop.userId', 'shop.sellerId')),
+    'pay_buyers': ('支付买家数区间', ('payByrCnt', 'payBuyerCnt', 'payBuyerCount', 'payByrCntIndex')),
+    'visitors': ('访客数区间', ('uv', 'uvIndex', 'visitorCount', 'uvCnt')),
+    'trade_index': ('交易指数', ('tradeIndex', 'trade.index', 'gmvIndex')),
+    'sale_items': ('销售商品数区间', ('saleItemCnt',)),
+    'shop_url': ('店铺链接', ('shopUrl', 'shopLink', 'shop.url', 'shop.shopUrl', 'shop.detailUrl')),
+    'image_url': ('店铺图片链接', ('shopLogo', 'logo', 'shop.logo', 'shop.picUrl', 'shop.pictUrl', 'shop.pictureUrl')),
+}
+
+
+def entity_of(profile):
+    if profile.get('entity_type') in {'item', 'shop'}:
+        return profile['entity_type']
+    import re
+    return 'shop' if re.search(r'shop|seller|store', profile.get('path', ''), re.I) else 'item'
+
+
+def fields_for(profile):
+    return SHOP_FIELDS if entity_of(profile) == 'shop' else FIELDS
+
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -113,25 +139,29 @@ def display(value):
     return str(value)
 
 
-def normalize(row: dict):
+def normalize(row: dict, entity='item'):
     result = {}
-    for key, (_, aliases) in FIELDS.items():
+    for key, (_, aliases) in (SHOP_FIELDS if entity == 'shop' else FIELDS).items():
         result[key] = next((v for p in aliases if (v := display(at(row, p))) not in (None, '')), None)
     b2c = at(row, 'shop.b2CShop')
     if result['shop_type'] is None and isinstance(b2c, bool):
         result['shop_type'] = '天猫' if b2c else '淘宝'
-    for key in ('product_url', 'image_url'):
+    for key in (('shop_url', 'image_url') if entity == 'shop' else ('product_url', 'image_url')):
         value = result[key]
         if value and value.startswith('//'):
             value = 'https:' + value
         result[key] = value if value and value.startswith('https://') else None
+    if entity == 'shop' and not result['shop_url']:
+        import re
+        if re.fullmatch(r'[0-9]{1,24}', result['shop_id'] or ''):
+            result['shop_url'] = f'https://shop{result["shop_id"]}.taobao.com/'
     return result
 
 
 def save_rows(task_id, rows, position):
     with connect() as c:
         for index, row in enumerate(rows):
-            identity = row['item_id'] or row['product_url'] or f'unkeyed:{position + index}'
+            identity = row.get('item_id') or row.get('shop_id') or row.get('seller_id') or row.get('product_url') or row.get('shop_url') or f'unkeyed:{position + index}'
             c.execute('INSERT OR IGNORE INTO items VALUES (?,?,?,?)', (task_id, identity, position + index, json.dumps(row, ensure_ascii=False)))
         count = c.execute('SELECT count(*) FROM items WHERE task_id=?', (task_id,)).fetchone()[0]
     return count
