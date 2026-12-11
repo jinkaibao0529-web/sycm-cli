@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import json
 import json as _json   # BridgeSession.post 的参数名叫 json（和 curl_cffi 一致），会遮住模块名
-import queue
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
@@ -27,6 +27,35 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from .platform import Platform
 
 DEFAULT_PORT_RANGE = (47831, 47840)
+
+
+class JobBox:
+    """Upstream 1e20249: dispatch only to the bound extension instance."""
+
+    def __init__(self):
+        self._jobs = []
+        self._cv = threading.Condition()
+
+    def put(self, job):
+        with self._cv:
+            self._jobs.append(job)
+            self._cv.notify_all()
+
+    def take(self, instance, timeout):
+        end = time.monotonic() + timeout
+        with self._cv:
+            while True:
+                for i, job in enumerate(self._jobs):
+                    if not job.get('to') or job['to'] == instance:
+                        return self._jobs.pop(i)
+                left = end - time.monotonic()
+                if left <= 0:
+                    return None
+                self._cv.wait(left)
+
+    def discard(self, job_id):
+        with self._cv:
+            self._jobs[:] = [j for j in self._jobs if j['id'] != job_id]
 # 一个插件服务所有平台，所以插件 ID 只在这里登记一次。DEV_EXTENSION_ID = 随交付包发的 extension/unpacked（带固定公钥）；
 # STORE_EXTENSION_ID = Chrome 网上应用店分配的（从商店安装的都是这个）。临时加 ID：环境变量 <PREFIX>_EXTENSION_IDS（逗号分隔）。
 DEV_EXTENSION_ID = "gifdenhgccikkfbodclkdbohicghfhco"
@@ -220,12 +249,15 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(403, '{"error":"forbidden"}')
         url = urlsplit(self.path)
         version = parse_qs(url.query).get("v", [""])[0]
+        inst = parse_qs(url.query).get("i", [""])[0]
         if version:   # 插件报的自己的版本
             self.server.extension_version = version
-        self.server.saw_instance(parse_qs(url.query).get("i", [""])[0])   # 插件 0.8.0 起报自己的实例编号
+            if inst:
+                self.server.versions[inst] = version
+        self.server.saw_instance(inst)
         if url.path == "/hello":
             self.server.extension_seen.set()
-            self.server.requeue_taken()   # 插件重连（多半是被 Chrome 休眠后重启）：领走没交结果的任务再派一次
+            self.server.requeue_taken(inst)
             hello = {"app": self.server.platform.hello_app, "version": 1}
             build = _dev_build()
             if build:
@@ -234,11 +266,10 @@ class _Handler(BaseHTTPRequestHandler):
         if url.path == "/next":
             self.server.extension_seen.set()
             wait = min(max(float(parse_qs(url.query).get("wait", ["20"])[0]), 0.0), 25.0)
-            try:
-                job = self.server.jobs.get(timeout=wait)
-            except queue.Empty:
+            job = self.server.jobs.take(inst, wait)
+            if job is None:
                 return self._send(204)
-            self.server.taken[job["id"]] = job
+            self.server.taken[job["id"]] = (job, inst)
             _dbg(self.server.platform, f"插件取走任务 {_what(job)}")
             return self._send(200, json.dumps(job))
         self._send(404)
@@ -254,10 +285,12 @@ class _Handler(BaseHTTPRequestHandler):
             job_id = msg["id"]
         except (ValueError, KeyError, TypeError):
             return self._send(400)
-        self.server.taken.pop(job_id, None)
         waiter = self.server.pending.get(job_id)
         if waiter is None:
             return self._send(404)
+        if waiter.get('target') and msg.get('instance') != waiter['target']:
+            return self._send(403, '{"error":"wrong instance"}')
+        self.server.taken.pop(job_id, None)
         _dbg(self.server.platform, f"收到插件结果 status={msg.get('status')} error={str(msg.get('error'))[:120]} 内容长度={len(msg.get('text') or '')}")
         waiter["result"] = msg
         if msg.get("browser"):
@@ -271,9 +304,11 @@ class BridgeServer(ThreadingHTTPServer):
 
     def __init__(self, platform: Platform):
         self.platform = platform
-        self.jobs: "queue.Queue[dict]" = queue.Queue()
+        self.jobs = JobBox()
+        self.bound: str | None = None
+        self.versions: dict[str, str] = {}
         self.pending: dict[str, dict] = {}
-        self.taken: dict[str, dict] = {}   # 插件领走、还没交结果的任务
+        self.taken: dict[str, tuple[dict, str]] = {}
         self.extension_seen = threading.Event()
         self.browser: str | None = None   # 插件回报的浏览器信息（第一次收到结果时记录），用来告诉用户是哪个浏览器在取数
         self.extension_version: str | None = None   # 插件报的版本；旧插件不报，保持 None
@@ -310,11 +345,16 @@ class BridgeServer(ThreadingHTTPServer):
                   "请求可能由其中任意一个处理，而它们登录的可能是不同的账号和店铺。请只保留一个浏览器启用取数桥插件，"
                   "在其他浏览器的 chrome://extensions 中将其关闭。", file=sys.stderr, flush=True)
 
-    def requeue_taken(self) -> None:
-        for job_id, job in list(self.taken.items()):
+    def requeue_taken(self, instance: str = "") -> None:
+        for job_id, (job, by) in list(self.taken.items()):
+            if by != instance:
+                continue
             if self.taken.pop(job_id, None) is not None and job_id in self.pending:
                 _dbg(self.platform, f"插件重连，重新派发 {_what(job)}")
                 self.jobs.put(job)
+
+    def version_of(self, instance):
+        return self.versions.get(instance or '') or self.extension_version
 
     def start(self) -> None:
         self._lock = BridgeLock(_lock_path(self.platform))
@@ -332,13 +372,15 @@ class BridgeServer(ThreadingHTTPServer):
 
     SLOW_NOTICE_AFTER = 8.0
 
-    def submit(self, job: dict, timeout: float) -> dict:
+    def submit(self, job: dict, timeout: float, to: str | None = None) -> dict:
         """派发一个任务（取数 {"url"} 或读 cookie {"cookie"}）并等结果。launch 告诉插件从哪个平台页面发。"""
         job_id = uuid.uuid4().hex
         waiter = {"event": threading.Event(), "result": None}
         self.pending[job_id] = waiter
         _dbg(self.platform, f"派发任务 {_what(job)}")
-        self.jobs.put({"id": job_id, "launch": self.platform.launch_url, **job})
+        target = to or self.bound
+        waiter['target'] = target
+        self.jobs.put({"id": job_id, "launch": self.platform.launch_url, **job, **({'to': target} if target else {})})
         try:
             first = min(self.SLOW_NOTICE_AFTER, timeout)
             if not waiter["event"].wait(first):
@@ -349,6 +391,8 @@ class BridgeServer(ThreadingHTTPServer):
             return waiter["result"]
         finally:
             self.pending.pop(job_id, None)
+            self.jobs.discard(job_id)
+            self.taken.pop(job_id, None)
 
 
 def _nick(who: dict | None) -> str:
