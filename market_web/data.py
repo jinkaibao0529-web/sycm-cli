@@ -88,6 +88,10 @@ def init():
         CREATE TABLE IF NOT EXISTS accounts (
           id TEXT PRIMARY KEY, label TEXT NOT NULL, browser_instance TEXT, last_seen TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS task_pages (
+          task_id TEXT NOT NULL, page INTEGER NOT NULL, next_position INTEGER NOT NULL,
+          fingerprint TEXT NOT NULL, PRIMARY KEY(task_id,page)
+        );
         CREATE TABLE IF NOT EXISTS items (
           task_id TEXT NOT NULL, identity TEXT NOT NULL, position INTEGER NOT NULL,
           data TEXT NOT NULL, PRIMARY KEY(task_id, identity)
@@ -102,7 +106,7 @@ def init():
 
 def recover():
     with connect() as c:
-        c.execute("UPDATE tasks SET status='interrupted',message='本地服务已重启 已保留完成部分 请重新采集',updated_at=? WHERE status IN ('running','queued','cancelling')", (now(),))
+        c.execute("UPDATE tasks SET status='interrupted',message='本地服务已重启 已保留完成部分 可从断点继续',updated_at=? WHERE status IN ('running','queued','cancelling')", (now(),))
 
 
 def update_task(task_id: str, **values):
@@ -123,6 +127,13 @@ def task_dict(row) -> dict:
         with connect() as c:
             account=c.execute('SELECT label FROM accounts WHERE id=?',(account_id,)).fetchone()
         result['profile'].setdefault('account_label', account['label'] if account else '账号 ' + account_id[:8])
+    params = result['profile'].get('params', {})
+    result['can_resume'] = bool(
+        key and result['profile'].get('browser_instance') and params.get('dateRange')
+        and result['profile'].get('page_key') and result['pages'] < 10000
+        and result['status'] in {'failed', 'interrupted', 'cancelled'}
+        and (not result['pages'] or result['count'])
+    )
     result['profile'].pop('account_key', None)
     result['profile'].pop('account_scope', None)
     result['missing'] = json.loads(result['missing'])
@@ -178,13 +189,38 @@ def normalize(row: dict, entity='item'):
     return result
 
 
+def insert_rows(db, task_id, rows, position):
+    for index, row in enumerate(rows):
+        identity = (row.get('item_id') or row.get('shop_id') or row.get('seller_id')
+                    or row.get('product_url') or row.get('shop_url') or f'unkeyed:{position + index}')
+        db.execute('INSERT OR IGNORE INTO items VALUES (?,?,?,?)',
+                   (task_id, identity, position + index, json.dumps(row, ensure_ascii=False)))
+    return db.execute('SELECT count(*) FROM items WHERE task_id=?', (task_id,)).fetchone()[0]
+
+
 def save_rows(task_id, rows, position):
-    with connect() as c:
-        for index, row in enumerate(rows):
-            identity = row.get('item_id') or row.get('shop_id') or row.get('seller_id') or row.get('product_url') or row.get('shop_url') or f'unkeyed:{position + index}'
-            c.execute('INSERT OR IGNORE INTO items VALUES (?,?,?,?)', (task_id, identity, position + index, json.dumps(row, ensure_ascii=False)))
-        count = c.execute('SELECT count(*) FROM items WHERE task_id=?', (task_id,)).fetchone()[0]
-    return count
+    with connect() as db:
+        return insert_rows(db, task_id, rows, position)
+
+
+def commit_page(task_id, page, rows, position, signature, total, missing, unit, account_key, done):
+    # Commit the rows and the cursor together. A killed worker cannot advance one without the other.
+    with connect() as db:
+        count = insert_rows(db, task_id, rows, position)
+        if done and total is not None and count < total:
+            raise RuntimeError('返回条数少于榜单总数 已保留断点 请检查平台榜单或重复记录')
+        db.execute('INSERT INTO task_pages VALUES (?,?,?,?)',
+                   (task_id, page, position + len(rows), signature))
+        message = f'已读取 {page} 页 共 {count} {unit}'
+        status = 'running'
+        if done:
+            status = 'completed'
+            message = '采集完成 数据已保存在本机' if count else (
+                '该周期未返回店铺数据' if unit == '家店铺' else '该周期未返回商品数据')
+        db.execute("""UPDATE tasks SET pages=?,count=?,total=?,missing=?,message=?,account_key=?,
+                   status=CASE WHEN status='cancelling' THEN status ELSE ? END,updated_at=? WHERE id=?""",
+                   (page, count, total, json.dumps(missing, ensure_ascii=False), message,
+                    account_key, status, now(), task_id))
 
 
 def fingerprint(rows):

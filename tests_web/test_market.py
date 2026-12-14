@@ -167,7 +167,7 @@ def test_restart_marks_running_task_interrupted(tmp_path,monkeypatch):
         assert client.get(f'/api/tasks/{task_id}').json()['status']=='interrupted'
 
 
-def test_account_change_invalidates_all_rows(client,monkeypatch):
+def test_account_change_preserves_committed_rows(client,monkeypatch):
     from market_web import worker
     task_id=seed('queued')
     class Connection:
@@ -179,8 +179,8 @@ def test_account_change_invalidates_all_rows(client,monkeypatch):
     monkeypatch.setattr(worker,'MarketConnection',Connection)
     worker.collect(task_id)
     t=get_task(task_id)
-    assert t['status']=='failed' and t['count']==0
-    assert client.get(f'/api/tasks/{task_id}/items').json()['total']==0
+    assert t['status']=='failed' and t['count']==1
+    assert client.get(f'/api/tasks/{task_id}/items').json()['total']==1
 
 
 def test_repeated_page_stops_instead_of_false_success(client,monkeypatch):
@@ -269,3 +269,63 @@ def test_verification_stops_without_retry_and_preserves_partial_rows(client,monk
     assert '平台要求验证' in t['message']
     response=client.get('/api/tasks/'+task_id+'/export')
     assert response.status_code==200 and '%E9%83%A8%E5%88%86%E7%BB%93%E6%9E%9C' in response.headers['content-disposition']
+
+def test_resume_reuses_checkpoint_and_original_scope(client, monkeypatch):
+    from market_web import worker
+    task_id = seed('queued')
+    span = '2026-10-19|2026-10-25'
+    with connect() as db:
+        row = db.execute('SELECT profile FROM tasks WHERE id=?', (task_id,)).fetchone()
+        profile = json.loads(row['profile'])
+        profile.update(browser_instance='one', page_key='page')
+        db.execute('UPDATE tasks SET profile=?,pages=0,count=0 WHERE id=?', (json.dumps(profile), task_id))
+        db.execute('DELETE FROM items WHERE task_id=?', (task_id,))
+    calls = []
+    failure = '平台要求验证'
+    class Connection:
+        account_key = 'private-hash'
+        def __enter__(self): return self
+        def __exit__(self, *_): pass
+        def ask(self, **kw):
+            calls.append(kw)
+            if kw['page'] == 2 and failure:
+                raise RuntimeError(failure)
+            return {'rows':[{'itemId':str(kw['page']), 'itemTitle':'商品'}], 'total':2,
+                    'page_key':'page', 'applied_date_range':span, 'applied_category_id':'1'}
+
+    monkeypatch.setattr(worker, 'MarketConnection', Connection)
+    monkeypatch.setattr(worker.random, 'uniform', lambda *_:0)
+    worker.collect(task_id)
+    assert get_task(task_id)['can_resume']
+    assert get_task(task_id)['pages'] == 1
+    init()  # Reopen persisted state before continuing.
+    failure = '账号发生变化'
+    worker.collect(task_id, resume=True)
+    assert get_task(task_id)['pages'] == 1 and get_task(task_id)['count'] == 1
+    failure = None
+    worker.collect(task_id, resume=True)
+    task = get_task(task_id)
+    assert (task['status'], task['pages'], task['count']) == ('completed', 2, 2)
+    assert [call['page'] for call in calls] == [1, 2, 2, 2]
+    assert calls[-1]['date_range'] == span and calls[-1]['account_id'] == 'private-hash'
+    assert task['profile']['params'] == profile['params']
+
+
+def test_legacy_resume_endpoint_uses_original_browser_and_task(client, monkeypatch):
+    from types import SimpleNamespace
+    task_id = seed('failed')
+    with connect() as db:
+        row = db.execute('SELECT profile FROM tasks WHERE id=?', (task_id,)).fetchone()
+        profile = json.loads(row['profile'])
+        profile.update(browser_instance='old-browser', page_key='page')
+        db.execute('UPDATE tasks SET profile=?,pages=20 WHERE id=?', (json.dumps(profile), task_id))
+    launches = []
+    monkeypatch.setattr('market_web.app.subprocess.Popen', lambda args, **kw:
+        launches.append((args, kw['env'])) or SimpleNamespace(poll=lambda:0))
+    monkeypatch.setattr('market_web.app.threading.Thread', lambda **kw:SimpleNamespace(start=lambda:None))
+    headers = {'X-Market-Token': client.get('/api/session').json()['token']}
+    response = client.post(f'/api/tasks/{task_id}/resume', headers=headers)
+    assert response.status_code == 202
+    assert response.json()['id'] == task_id and response.json()['pages'] == 20
+    assert launches[0][0][-3:] == ['collect', task_id, '--resume']
+    assert launches[0][1]['MARKET_BROWSER_INSTANCE'] == 'old-browser'

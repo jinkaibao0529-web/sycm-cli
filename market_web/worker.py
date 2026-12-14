@@ -8,7 +8,7 @@ import random
 import sys
 import time
 
-from .data import public_account_id, fields_for, entity_of, connect, fingerprint, get_task, init, normalize, root, save_rows, update_task
+from .data import public_account_id, fields_for, entity_of, connect, fingerprint, get_task, init, normalize, root, commit_page, update_task
 
 
 def emit(value):
@@ -56,22 +56,33 @@ def cancelled(task_id):
     return (root() / f'cancel-{task_id}').exists()
 
 
-def collect(task_id):
+def collect(task_id, resume=False):
     task = get_task(task_id)
     profile = task['profile']
     entity = entity_of(profile)
     fields = fields_for(profile)
     unit = '家店铺' if entity == 'shop' else '件商品'
     with connect() as c:
-        stored = c.execute('SELECT profile FROM tasks WHERE id=?', (task_id,)).fetchone()
-        profile_account = json.loads(stored[0]).get('account_key')
-    update_task(task_id, status='running', message='正在连接浏览器')
-    seen = set()
-    position = 0
-    nonempty = set()
+        stored = c.execute('SELECT profile,account_key FROM tasks WHERE id=?', (task_id,)).fetchone()
+        profile_account = json.loads(stored['profile']).get('account_key') or stored['account_key']
+        checkpoints = c.execute('SELECT * FROM task_pages WHERE task_id=? ORDER BY page', (task_id,)).fetchall()
+        last_position = c.execute('SELECT max(position) FROM items WHERE task_id=?', (task_id,)).fetchone()[0]
+    first_page = task['pages'] + 1 if resume else 1
+    position = checkpoints[-1]['next_position'] if checkpoints else (last_position + 1 if last_position is not None and first_page > 1 else 0)
+    seen = {row['fingerprint'] for row in checkpoints}
+    nonempty = {key for key, (label, _) in fields.items() if first_page > 1 and label not in task['missing']}
+    expected_total = task['total'] if first_page > 1 else None
+    params = profile.get('params', {})
+    date_range = profile.get('request_date_range') or (params.get('dateRange') if resume else None)
+    expected_category = profile.get('request_category_id') or (
+        params.get('cateId') or params.get('categoryId') if resume else None)
     try:
+        if cancelled(task_id):
+            update_task(task_id, status='cancelled', message='已取消 已保留断点')
+            return
+        update_task(task_id, status='running', message=f'正在连接浏览器 准备读取第 {first_page} 页')
         with MarketConnection() as conn:
-            for page in range(1, 10001):
+            for page in range(first_page, 10001):
                 if cancelled(task_id):
                     update_task(task_id, status='cancelled', message='已取消 已保留完成部分')
                     return
@@ -87,15 +98,14 @@ def collect(task_id):
                     raise RuntimeError('已达到配置的请求上限 已停止并保留完成部分')
                 update_task(task_id, message=f'正在读取第 {page} 页')
                 data = conn.ask(op='page', capture_id=profile['id'], page=page, signature=profile['signature'],
-                                date_range=profile.get('request_date_range'), category_id=profile.get('request_category_id'), account_id=profile_account)
+                                date_range=date_range, category_id=profile.get('request_category_id'), account_id=profile_account)
                 with connect() as c:
                     expected = c.execute('SELECT account_key FROM tasks WHERE id=?', (task_id,)).fetchone()[0]
                 if profile_account != conn.account_key or (expected and expected != conn.account_key):
-                    raise RuntimeError('账号发生变化 本次数据已作废 请重新识别页面')
-                update_task(task_id, account_key=conn.account_key)
-                if profile.get('request_category_id') and data.get('applied_category_id') != profile['request_category_id']:
+                    raise RuntimeError('账号发生变化 请登录原采集账号后继续')
+                if expected_category and data.get('applied_category_id') != expected_category:
                     raise RuntimeError('返回请求类目与任务不一致 已停止 请刷新取数桥扩展后重新识别')
-                if profile.get('request_date_range') and data.get('applied_date_range') != profile['request_date_range']:
+                if date_range and data.get('applied_date_range') != date_range:
                     raise RuntimeError('返回请求日期与任务不一致 已停止 请刷新取数桥扩展后重新识别')
                 if data.get('entity_type') is not None and data['entity_type'] != entity:
                     raise RuntimeError('返回榜单类型与任务不一致 已停止 请重新识别')
@@ -111,27 +121,25 @@ def collect(task_id):
                 seen.add(sig)
                 for row in rows:
                     nonempty.update(k for k, v in row.items() if v not in (None, ''))
-                count = save_rows(task_id, rows, position)
-                position += len(rows)
                 total = data.get('total')
+                if expected_total is not None and (total is None or (not raw and total == 0)):
+                    total = expected_total
+                if not raw and ((total is not None and position < total) or (page > 1 and data.get('has_more') is True)):
+                    raise RuntimeError('平台未返回当前页商品 已保留断点 请在原页面检查后继续')
+                done = not raw or data.get('has_more') is False or (total is not None and position + len(rows) >= total)
                 missing = [label for k, (label, _) in fields.items() if k not in nonempty]
-                update_task(task_id, pages=page, count=count, total=total,
-                            missing=json.dumps(missing, ensure_ascii=False), message=f'已读取 {page} 页 共 {count} {unit}')
-                if not raw or data.get('has_more') is False or (total is not None and position >= total):
-                    if total is not None and count < total:
-                        raise RuntimeError('返回条数少于榜单总数 已保留完成部分 请检查权限或重复商品')
-                    update_task(task_id, status='completed', message=('该周期未返回店铺数据' if entity == 'shop' else '该周期未返回商品数据') if count == 0 else '采集完成 数据已保存在本机')
+                commit_page(task_id, page, rows, position, sig, total, missing, unit, conn.account_key, done)
+                position += len(rows)
+                expected_total = total
+                if cancelled(task_id):
+                    update_task(task_id, status='cancelled', message='已取消 已保留断点')
+                    return
+                if done:
                     return
                 if not data.get('page_key'):
                     raise RuntimeError('未识别到分页参数 已保留当前页 请在原页面翻页后重新识别')
             raise RuntimeError('达到单任务页数保护上限 已保留完成部分')
     except Exception as error:
-        # Account or plugin changes invalidate the whole task, not just the last page.
-        from tb.core.errors import AccountChanged, PluginChanged
-        if isinstance(error, (AccountChanged, PluginChanged)) or '账号发生变化' in str(error):
-            with connect() as c:
-                c.execute('DELETE FROM items WHERE task_id=?', (task_id,))
-            update_task(task_id, count=0)
         update_task(task_id, status='cancelled' if cancelled(task_id) else 'failed', message=safe_error(error))
     finally:
         (root() / f'cancel-{task_id}').unlink(missing_ok=True)
@@ -141,7 +149,7 @@ def safe_error(error):
     # Do not leak upstream exception URLs, tokens or tracebacks to the UI.
     from tb.core.errors import AccountChanged, PluginChanged
     if isinstance(error, (AccountChanged, PluginChanged)):
-        return '账号或浏览器实例发生变化 本次数据已作废 请重新识别页面'
+        return '账号或浏览器实例发生变化 已保留断点 请使用原采集账号和浏览器继续'
     if isinstance(error, RuntimeError):
         msg = str(error)
         if 'http' not in msg.lower() and 'token' not in msg.lower() and len(msg) < 220:
@@ -186,7 +194,7 @@ def main():
             else:
                 emit({'ok': False, 'message': safe_error(error), 'profiles': []})
         return
-    collect(sys.argv[2])
+    collect(sys.argv[2], resume="--resume" in sys.argv[3:])
 
 
 if __name__ == '__main__':

@@ -272,6 +272,19 @@ function App() {
       notify((e as Error).message, true);
     }
   }
+  async function resumeTask(task: Task) {
+    setBusy(true);
+    try {
+      const queued = await api<Task>(`/tasks/${task.id}/resume`, "POST");
+      setTasks(previous => previous.map(item => item.id === queued.id ? queued : item));
+      openTask(queued);
+      notify(`准备从第 ${task.pages + 1} 页继续采集`);
+    } catch (error) {
+      notify((error as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  }
   function openTask(task: Task) {
     setEntity(entityOf(task.profile));
     setSelectedId(task.id);
@@ -429,7 +442,7 @@ function App() {
                 <ArrowUpRight size={14} />
               </button>
               <div className="version">
-                基于 sycm-cli<span>v0.4.0</span>
+                基于 sycm-cli<span>v0.4.1</span>
               </div>
             </div>
           </aside>
@@ -799,6 +812,17 @@ function App() {
                             <span className="task-time">
                               {niceTime(selected.updated_at)}
                             </span>
+                          )}
+                          {selected.can_resume && (
+                            <div className="resume-actions">
+                              <a href={selected.profile.source_page?.startsWith("https://sycm.taobao.com/") ? selected.profile.source_page : "https://sycm.taobao.com/"} target="_blank" rel="noopener noreferrer">
+                                <ExternalLink size={14} />打开原榜单验证
+                              </a>
+                              <small>请在原 Chrome 完成验证并刷新榜单后继续。已采数据和断点已保存</small>
+                              <Button size="sm" disabled={busy || checking || !!running} onClick={() => resumeTask(selected)}>
+                                <Play size={14} />从第 {selected.pages + 1} 页继续
+                              </Button>
+                            </div>
                           )}
                           {activeTask(selected) && (
                             <div className="task-progress">

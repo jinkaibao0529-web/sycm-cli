@@ -1790,3 +1790,7 @@ th,
 .account-control { margin: 0 20px 20px; max-width: 720px; }
 .account-control small { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .account-history-filter { max-width: 520px; margin-bottom: 20px; }
+
+.task-strip:has(.resume-actions) { flex-wrap: wrap; }
+.resume-actions { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.resume-actions a { display: inline-flex; align-items: center; gap: 6px; color: var(--accent, #2257d6); font-size: 13px; }

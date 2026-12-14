@@ -141,23 +141,46 @@ class Coordinator:
             with connect() as c:
                 c.execute('INSERT INTO tasks(id,status,created_at,updated_at,profile,total) VALUES (?,?,?,?,?,?)',
                           (task_id, 'queued', now(), now(), json.dumps(profile, ensure_ascii=False), profile.get('total')))
-            try:
-                self.process = subprocess.Popen(worker_command('collect', task_id), cwd=PROJECT, env={**os.environ, 'PYTHONUTF8': '1', 'MARKET_BROWSER_INSTANCE': profile.get('browser_instance') or ''},
-                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            except Exception:
-                update_task(task_id, status='failed', message='采集进程未能启动 请重新启动工具')
-                raise HTTPException(503, '无法启动采集进程')
-            threading.Thread(target=self._watch, args=(self.process, task_id), daemon=True).start()
-            return get_task(task_id)
+            return self._start_worker(task_id, profile)
+
+    def resume(self, task_id):
+        with self.lock:
+            if self.is_active() or self.probing:
+                raise HTTPException(409, '已有任务正在执行')
+            task = require_task(task_id)
+            if not task['can_resume']:
+                raise HTTPException(409, '此任务没有可用断点')
+            profile = task['profile']
+            from .periods import china_today, mode_of
+            if mode_of(profile) == 'realtime' and profile['params']['dateRange'].split('|')[-1] != china_today().isoformat():
+                raise HTTPException(409, '实时任务已跨日 原日期的数据已保留')
+            (root() / f'cancel-{task_id}').unlink(missing_ok=True)
+            update_task(task_id, status='queued', message=f'等待从第 {task["pages"] + 1} 页继续')
+            return self._start_worker(task_id, profile, resume=True)
+
+    def _start_worker(self, task_id, profile, resume=False):
+        args = ('collect', task_id, '--resume') if resume else ('collect', task_id)
+        try:
+            self.process = subprocess.Popen(
+                worker_command(*args), cwd=PROJECT,
+                env={**os.environ, 'PYTHONUTF8': '1', 'MARKET_BROWSER_INSTANCE': profile.get('browser_instance') or ''},
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+            )
+        except Exception:
+            update_task(task_id, status='failed', message='采集进程未能启动 已保留断点')
+            raise HTTPException(503, '无法启动采集进程') from None
+        threading.Thread(target=self._watch, args=(self.process, task_id), daemon=True).start()
+        return get_task(task_id)
 
     def resolve(self, profile_id):
         return self.sources.get(profile_id) or self.profiles.get(profile_id)
 
     def _watch(self, process, task_id):
         process.wait()
-        if (get_task(task_id) or {}).get('status') in ACTIVE:
-            update_task(task_id, status='interrupted', message='采集进程已退出 已保留完成部分')
+        with self.lock:
+            if self.process is process and (get_task(task_id) or {}).get('status') in ACTIVE:
+                update_task(task_id, status='interrupted', message='采集进程已退出 已保留断点')
 
     def shutdown(self):
         if self.is_active():
@@ -199,7 +222,7 @@ def create_app():
 
     @app.get('/api/session')
     def session():
-        return {'token': csrf, 'version': '0.4.0', 'local_only': True}
+        return {'token': csrf, 'version': '0.4.1', 'local_only': True}
 
     @app.get('/api/health')
     def health():
@@ -247,6 +270,10 @@ def create_app():
     @app.get('/api/tasks/{task_id}')
     def task(task_id: str):
         return require_task(task_id)
+
+    @app.post('/api/tasks/{task_id}/resume', status_code=202)
+    def resume(task_id: str):
+        return coordinator.resume(task_id)
 
     @app.post('/api/tasks/{task_id}/cancel')
     def cancel(task_id: str):

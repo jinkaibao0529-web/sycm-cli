@@ -58,6 +58,7 @@ export type Connection = {
   categories?: { id: string; name: string; label: string }[];
 };
 export type Task = {
+  can_resume?: boolean;
   id: string;
   status: string;
   profile: Profile;
