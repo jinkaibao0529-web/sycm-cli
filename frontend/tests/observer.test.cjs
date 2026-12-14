@@ -256,7 +256,7 @@ test("shop rankings use their own rows and keep the requested historical period"
   assert.equal(result.rows[0].shopId,"123");
   assert.equal(new URL(h.requests.at(-1)).searchParams.get("dateRange"),"2020-02-01|2020-02-29");
   h.setReply({body:{data:{data:[{itemId:"1",itemTitle:"商品"}],total:1}}});
-  await assert.rejects(()=>h.w.__sycmMarket.page(c.id,1,c.signature,"2020-02-01|2020-02-29"),/结构变化/);
+  await assert.rejects(()=>h.w.__sycmMarket.page(c.id,1,c.signature,"2020-02-01|2020-02-29"),/未返回正常榜单/);
 });
 
 test("platform category trees enable fixed category overrides without inventing IDs", async () => {
@@ -295,3 +295,12 @@ test("actual compressed category response tuples decode IDs and names", async()=
  const c=h.w.__sycmMarket.inspect()[0];await h.w.__sycmMarket.page(c.id,1,c.signature,null,"124458005");assert.equal(new URL(h.requests.at(-1)).searchParams.get("cateId"),"124458005");
  const n=h.requests.length;await assert.rejects(()=>h.w.__sycmMarket.page(c.id,1,c.signature,null,"0"));assert.equal(h.requests.length,n);
  });
+
+for(const message of ['请完成人机验证','需要安全验证'])test('human verification is stopped: '+message,async()=>{
+ const h=await capturedDay();h.setReply({body:{code:0,data:{message},message}});const before=h.requests.length;
+ await assert.rejects(()=>h.w.__sycmMarket.page(h.c.id,21,h.c.signature,'2025-01-15|2025-01-15'),/平台要求验证/);assert.equal(h.requests.length,before+1);
+});
+test('HTML human verification is not reported as schema change',async()=>{
+ const h=await capturedDay();h.setReply({body:'<html><title>人机验证</title></html>'});
+ await assert.rejects(()=>h.w.__sycmMarket.page(h.c.id,21,h.c.signature,'2025-01-15|2025-01-15'),/平台要求验证/);
+});

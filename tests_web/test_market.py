@@ -247,3 +247,25 @@ def test_worker_does_not_change_dates_after_failure(client,monkeypatch,message):
     t=get_task(task_id)
     assert t['status']=='failed' and t['message']==message
     assert len(calls)==1 and calls[0]['date_range']=='2025-01-15|2025-01-15'
+
+
+def test_verification_stops_without_retry_and_preserves_partial_rows(client,monkeypatch):
+    from market_web import worker
+    task_id=seed('queued');calls=[]
+    class Connection:
+        account_key='private-hash'
+        def __enter__(self):return self
+        def __exit__(self,*a):pass
+        def ask(self,**kw):
+            calls.append(kw['page'])
+            if kw['page']==2:raise RuntimeError('平台要求验证 已停止 请在生意参谋处理后重试')
+            return {'rows':[{'itemId':'12345678901234567890','itemTitle':'商品'}],'total':300,'page_key':'page'}
+    monkeypatch.setattr(worker,'MarketConnection',Connection)
+    waits=[]
+    monkeypatch.setattr(worker.random,'uniform',lambda a,b:(waits.append((a,b)) or 0))
+    worker.collect(task_id);t=get_task(task_id)
+    assert t['status']=='failed' and t['count']==1 and t['pages']==1
+    assert calls==[1,2] and waits==[(5.0,8.0)]
+    assert '平台要求验证' in t['message']
+    response=client.get('/api/tasks/'+task_id+'/export')
+    assert response.status_code==200 and '%E9%83%A8%E5%88%86%E7%BB%93%E6%9E%9C' in response.headers['content-disposition']

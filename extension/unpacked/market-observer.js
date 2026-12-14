@@ -2,7 +2,7 @@
 // Request URLs (including anti-CSRF parameters) stay in page memory, never local storage.
 (() => {
   const previous = window.__sycmMarket;
-  if (previous?.version === 13) return;
+  if (previous?.version === 15) return;
   const MAX_CAPTURES = 128;
   const blocked = /(^|[/.])(add|create|update|delete|remove|save|submit|cancel|set|edit|upload|apply|bind|unbind)([/.]|$)/i;
   const sensitive = /token|cookie|session|csrf|secret|password|sign|^_$|^t$/i;
@@ -16,7 +16,7 @@
     const raw=payload?.message||payload?.msg||payload?.errorMessage||payload?.error?.message||'';
     const message=typeof raw==='string'?raw:'';
     if(/请(?:重新)?登录|登录.{0,5}(失效|过期)|未登录/.test(message))return '平台提示登录已失效 请在生意参谋重新登录';
-    if(/验证码|滑块|操作过于频繁|异常请求|风控/.test(message))return '平台要求验证 已停止 请在生意参谋处理后重试';
+    if(/人机验证|安全验证|访问验证|验证码|滑块|操作过于频繁|异常请求|风控/.test(message))return '平台要求验证 已停止 请在生意参谋处理后重试';
     if(/无权|没有权限|权限不足|无权限|未订购|未开通|未购买|需要订购/.test(message))return '平台明确返回权限不足 请检查当前账号对所选周期的访问权限';
     if(/超出.{0,16}(查询|时间|日期|范围)|超过.{0,16}(保存|保留|查询|期限)|仅支持.{0,20}(天|月|年|历史|日期)|查询期限|保留期|数据已过期|历史.{0,10}(不可|不支持)/.test(message)){
       const window=message.match(/最近\s*(\d+)\s*(天|个月|月|年)/);
@@ -125,7 +125,7 @@
   const originalFetch = window.fetch;
   const state = window.__sycmMarket = {
     categories: new Map(), categoryCatalogV2: previous?.categoryCatalogV2 || new Map(),
-    captures: previous?.captures || [], observations: previous?.observations || [], version: 13,
+    captures: previous?.captures || [], observations: previous?.observations || [], version: 15,
     refreshCategories() {
       if(this.categoryRefresh) return this.categoryRefresh;
       const resources=typeof performance === 'undefined' ? [] : performance.getEntriesByType('resource');
@@ -225,12 +225,12 @@
       const text = await response.text();
       let body;
       try { body = JSON.parse(text); } catch (_) {
-        if(/滑块|验证码|操作过于频繁|异常请求|风控/.test(text))throw Error('平台要求验证 已停止 请在生意参谋处理后重试');
+        if(/人机验证|安全验证|访问验证|滑块|验证码|操作过于频繁|异常请求|风控/.test(text))throw Error('平台要求验证 已停止 请在生意参谋处理后重试');
         throw Error(response.status===403?'平台拒绝访问（403） 未提供明确原因 请检查登录或更换日期重试':'平台未返回榜单数据 请在原页面查看提示后重试');
       }
       if (!response.ok || body.success === false || (body.code != null && !['0', '200'].includes(String(body.code)))) throw Error(explainedFailure(body)||'平台拒绝此次查询 未提供明确原因 请更换日期或稍后重试');
       const rows = c.rowsPath.reduce((o, k) => o?.[k], body);
-      if (!Array.isArray(rows) || rows.some(r => !rowOf(kindOf(url))(r))) throw Error(explainedFailure(body)||'市场榜单结构变化 需要重新适配');
+      if (!Array.isArray(rows) || rows.some(r => !rowOf(kindOf(url))(r))) throw Error(explainedFailure(body)||'平台未返回正常榜单 请先检查生意参谋是否出现人机验证 若无验证请重新识别榜单');
       const total = totalOf(body, c.rowsPath);
       if(page===1&&dateRange)remember(url.href,body);
       let hasMore = null;

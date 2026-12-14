@@ -32,9 +32,9 @@ class MarketConnection:
         except BaseException:
             self.server.stop()
             raise
-        if version_tuple(self.server.version_of(self.browser_instance)) < version_tuple('1.1.1'):
+        if version_tuple(self.server.version_of(self.browser_instance)) < version_tuple('1.1.3'):
             self.server.stop()
-            raise RuntimeError('请刷新取数桥扩展 使用本工具附带的新版')
+            raise RuntimeError('请刷新取数桥扩展 更新为本工具附带的新版')
         return self
 
     def ask(self, **market):
@@ -75,7 +75,7 @@ def collect(task_id):
                     update_task(task_id, status='cancelled', message='已取消 已保留完成部分')
                     return
                 if page > 1:
-                    until = time.monotonic() + random.uniform(1.8, 3.5)
+                    until = time.monotonic() + random.uniform(5.0, 8.0)
                     while time.monotonic() < until:
                         if cancelled(task_id):
                             update_task(task_id, status='cancelled', message='已取消 已保留完成部分')
