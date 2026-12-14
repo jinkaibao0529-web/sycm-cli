@@ -8,6 +8,12 @@ async function handleMarket(job) {
   try {
     const accountId=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(String(who.uid))))].map(x=>x.toString(16).padStart(2,'0')).join('');
     if(job.market.account_id && job.market.account_id!==accountId)throw Error('账号发生变化 已停止 请重新识别当前账号');
+    const workspaceId = [...new Uint8Array(await crypto.subtle.digest('SHA-256',
+      new TextEncoder().encode('market-account:' + accountId)))].map(x=>x.toString(16).padStart(2,'0')).join('');
+    const discoveryEntity = (!job.market.expected_workspace || job.market.expected_workspace === workspaceId)
+      && ['item','shop'].includes(job.market.discover_entity) ? job.market.discover_entity : '';
+    let discovered = false;
+    let periodIssues = {};
     const tabs = await chrome.tabs.query({ url: 'https://sycm.taobao.com/*' });
     const cacheKey='market_profiles_v4:'+who.uid;
     const saved=(await chrome.storage.local.get(cacheKey))[cacheKey]||[];
@@ -20,15 +26,19 @@ async function handleMarket(job) {
       if (tab.url?.endsWith('/robots.txt')) continue;
       await chrome.scripting.executeScript({target:{tabId:tab.id},world:'MAIN',files:['market-observer.js']});
       const [result] = await chrome.scripting.executeScript({
-        target: { tabId: tab.id }, world: 'MAIN', args: [job.market,saved,savedCategories,String(who.uid),accountId],
-        func: async (command,cached,cachedCategories,accountUid,accountScope) => {
+        target: { tabId: tab.id }, world: 'MAIN', args: [job.market,saved,savedCategories,String(who.uid),accountId,discovered ? '' : discoveryEntity],
+        func: async (command,cached,cachedCategories,accountUid,accountScope,discoverEntity) => {
           const source = window.__sycmMarket;
           source?.bindAccount?.(accountUid,accountScope);
           if(source?.restore)source.restore(cached);
           if(source?.restoreCategories)source.restoreCategories(cachedCategories);
           const diag = {page:location.origin+location.pathname,observer:!!source,observer_version:source?.version,requests:performance.getEntriesByType('resource').map(x=>{try{return new URL(x.name)}catch{return null}}).filter(u=>u&&u.origin===location.origin&&/json|rank|market/.test(u.pathname)).slice(-25).map(u=>u.pathname),observations:source?.observations||[]};
           if (!source) return { profiles: [], diagnostic:diag };
-          if (command.op === 'inspect') { await source.refreshCategories?.(); return { profiles: source.inspect(), categories:source.categoryOptions?.()||[], diagnostic:diag }; }
+          if (command.op === 'inspect') {
+            await source.refreshCategories?.();
+            const issues = discoverEntity ? await source.discoverPeriods?.(discoverEntity) : null;
+            return { profiles: source.inspect(), categories:source.categoryOptions?.()||[], diagnostic:diag, issues };
+          }
           if (!source.accountCaptures.some(c => c.id === command.capture_id)) return null;
           try { return await source.page(command.capture_id, command.page, command.signature,command.date_range,command.category_id); }
           catch (error) { return { error: error.message }; }
@@ -39,7 +49,11 @@ async function handleMarket(job) {
         const after = await loginNow();
         return { id: job.id, market: result.result, who, ...(who.uid !== after.uid ? { whoAfter: after } : {}) };
       }
-      if (result?.result?.profiles) results.push(...result.result.profiles);
+      if (result?.result?.profiles) results.push(...result.result.profiles.filter(p => p.account_scope === accountId));
+      if (result?.result?.issues) {
+        discovered = true;
+        periodIssues = result.result.issues;
+      }
       for(const c of result?.result?.categories||[]) if(c.account_scope===accountId)categories.set(c.id,c);
       if (result?.result?.diagnostic) diagnostics.push(result.result.diagnostic);
     }
@@ -53,8 +67,8 @@ async function handleMarket(job) {
     }
     return {
       id: job.id, who, ...(who.uid !== after.uid ? { whoAfter: after } : {}),
-      market: { profiles: results, categories:[...categories.values()], diagnostics, page_open: tabs.some(t => !t.url?.endsWith('/robots.txt')),
-        message: results.length ? '已识别市场榜单请求 可开始采集' : '取数桥已连接 请刷新市场排行页面并翻页一次 然后重新识别' },
+      market: { profiles: results, period_issues:periodIssues, categories:[...categories.values()], diagnostics, page_open: tabs.some(t => !t.url?.endsWith('/robots.txt')),
+        message: Object.keys(periodIssues).length ? Object.values(periodIssues)[0] : results.length ? '已识别市场榜单请求 可开始采集' : '取数桥已连接 请刷新市场排行页面并翻页一次 然后重新识别' },
     };
   } catch (error) {
     return { id: job.id, who, error: String(error.message || '市场榜单读取失败') };

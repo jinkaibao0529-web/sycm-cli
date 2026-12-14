@@ -162,7 +162,8 @@ def main():
     if sys.argv[1] == 'probe':
         try:
             with MarketConnection() as conn:
-                data = conn.ask(op='inspect')
+                data = conn.ask(op='inspect', discover_entity=os.environ.get('MARKET_DISCOVER_ENTITY'),
+                                expected_workspace=os.environ.get('MARKET_EXPECTED_WORKSPACE'))
                 for _ in range(9):
                     if not any(p.get('category_loading') for p in data.get('profiles', [])):
                         break

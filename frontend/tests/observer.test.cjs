@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
 
-function harness(uid = "") {
+function harness(uid = "", market = false) {
   let nextReply = null;
   class XHR {
     open() {}
@@ -38,7 +38,7 @@ function harness(uid = "") {
     location: {
       href: "https://sycm.taobao.com/mc/mq",
       origin: "https://sycm.taobao.com",
-      pathname: "/mc/mq",
+      pathname: market ? "/mc/free/market_rank" : "/mc/mq",
     },
     URL,
     URLSearchParams,
@@ -47,7 +47,7 @@ function harness(uid = "") {
     crypto,
     XMLHttpRequest: XHR,
     console,
-    setTimeout,
+    setTimeout: market ? (fn => fn()) : setTimeout,
     Date,
   });
   vm.runInContext(
@@ -323,4 +323,44 @@ for(const uid of ['A',''])test('late response from old or unbound account is dis
  const pending=h.w.fetch('https://sycm.taobao.com/mc/mq/item/rank.json?page=1&cateId=1');
  h.document.cookie='unb=B';h.w.__sycmMarket.bindAccount('B','scope-B');
  await pending;await new Promise(r=>setImmediate(r));assert.equal(h.w.__sycmMarket.inspect().length,0);
+});
+
+test("one discovery confirms six modes without reusing another account's results", async () => {
+  const h = harness("A", true);
+  const source = h.w.__sycmMarket;
+  source.bindAccount("A", "scope-A");
+  await h.w.fetch("https://sycm.taobao.com/mc/mq/mkt/item/offline/rank.json?page=2&dateType=month&dateRange=2026-11-01%7C2026-11-30&cateId=2&rankType=gmv");
+  await new Promise(setImmediate);
+  assert.equal(Object.keys(await source.discoverPeriods("item")).length, 0);
+  assert.equal(source.inspect().length, 6);
+  assert.equal(h.requests.length, 6);
+  for (const address of h.requests.slice(1)) {
+    const u = new URL(address);
+    assert.equal(u.searchParams.get("page"), "1");
+    assert.equal(u.searchParams.get("cateId"), "2");
+    assert.equal(u.searchParams.get("rankType"), "gmv");
+    assert.match(u.pathname, u.searchParams.get("dateType") === "today" ? /live/ : /offline/);
+  }
+  await source.discoverPeriods("item");
+  assert.equal(h.requests.length, 6);
+  const saved = source.inspect();
+  h.document.cookie = "unb=B";
+  source.bindAccount("B", "scope-B");
+  source.restore(saved);
+  assert.equal(source.inspect().length, 0);
+  assert.equal(await source.discoverPeriods("item"), null);
+  assert.equal(h.requests.length, 6);
+});
+
+test("platform verification stops automatic discovery and leaves remaining modes unavailable", async () => {
+  const h = harness("A", true);
+  const source = h.w.__sycmMarket;
+  source.bindAccount("A", "scope-A");
+  await h.w.fetch("https://sycm.taobao.com/mc/mq/mkt/item/offline/rank.json?page=1&dateType=month&cateId=2");
+  await new Promise(setImmediate);
+  h.setReply({status: 403});
+  const issues = await source.discoverPeriods("item");
+  assert.match(issues.today, /验证/);
+  assert.equal(source.inspect().length, 1);
+  assert.equal(h.requests.length, 2);
 });

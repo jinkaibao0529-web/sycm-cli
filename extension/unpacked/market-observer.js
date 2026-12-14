@@ -2,7 +2,7 @@
 // Request URLs (including anti-CSRF parameters) stay in page memory, never local storage.
 (() => {
   const previous = window.__sycmMarket;
-  if (previous?.version === 17) return;
+  if (previous?.version === 18) return;
   const MAX_CAPTURES = 128;
   function accountUid() {
     const value=document.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith('unb='));
@@ -130,13 +130,36 @@
     } catch (_) { /* Non-JSON/background traffic is not a market dataset. */ }
   }
 
+  const periods = ['today', 'recent7', 'recent30', 'day', 'week', 'month'];
+  const marketRank = /^\/mc\/mq\/mkt\/(item|shop)\/(live|offline)\/rank\.json$/;
+
+  function periodRange(mode) {
+    const today = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit'}).format(new Date());
+    const current = new Date(today + 'T00:00:00Z');
+    const offset = (date, days) => new Date(date.getTime() + days * 86400000);
+    const yesterday = offset(current, -1);
+    let start = yesterday, end = yesterday;
+    if (mode === 'today') start = end = current;
+    if (mode === 'recent7') start = offset(yesterday, -6);
+    if (mode === 'recent30') start = offset(yesterday, -29);
+    if (mode === 'week') {
+      end = offset(current, -1 - (current.getUTCDay() + 6) % 7);
+      start = offset(end, -6);
+    }
+    if (mode === 'month') {
+      end = offset(current, -current.getUTCDate());
+      start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 1));
+    }
+    return [start, end].map(date => date.toISOString().slice(0, 10)).join('|');
+  }
+
   const originalFetch = window.fetch;
   const state = window.__sycmMarket = {
     categories: new Map(), categoryCatalogV2:new Map(), captures:[],
     accountCatalog: previous?.version>=16 ? previous.accountCatalog : new Map(),
     ownerUid: previous?.version>=16 ? previous.ownerUid : accountUid(),
     accountCaptures: previous?.version>=16 ? previous.accountCaptures : [],
-    observations: [], version: 17,
+    observations: [], version: 18,
     bindAccount(uid, scope) {
       if(this.ownerUid!==uid){this.accountCaptures=[];this.accountCatalog=new Map();this.observations=[];this.categoryRefresh=null;}
       this.ownerUid=uid; this.accountScope=scope;
@@ -198,6 +221,73 @@
         } catch (_) {}
       }
       this.accountCaptures=this.accountCaptures.slice(0,MAX_CAPTURES);
+    },
+    async discoverPeriods(entity) {
+      if (location.pathname !== '/mc/free/market_rank') return null;
+      const seed = this.accountCaptures.find(c => {
+        const match = marketRank.exec(c.path);
+        return match && match[1] === entity && c.pageKey && periods.includes(c.params.dateType);
+      });
+      if (!seed || !this.ownerUid || !this.accountScope) return null;
+      const owner = this.ownerUid;
+      const scope = this.accountScope;
+      const filterKey = c => JSON.stringify(Object.entries(c.params)
+        .filter(([key, value]) => !['dateType','dateRange','pageSize','spm','callback'].includes(key) && value !== '')
+        .sort(([a],[b]) => a.localeCompare(b)));
+      const same = this.accountCaptures.filter(c => marketRank.test(c.path) && kindOf(new URL(c.url)) === entity && filterKey(c) === filterKey(seed));
+      const existing = new Set(same.map(c => c.params.dateType));
+      const failures = {};
+      const deadline = Date.now() + 28000;
+      for (const mode of periods) {
+        if (existing.has(mode)) continue;
+        if (Date.now() >= deadline) break;
+        if (this.ownerUid !== owner || (accountUid() && accountUid() !== owner)) break;
+        if (Object.keys(failures).length && Object.values(failures).some(reason => reason.stop)) break;
+        const url = new URL(seed.url);
+        url.pathname = '/mc/mq/mkt/' + entity + '/' + (mode === 'today' ? 'live' : 'offline') + '/rank.json';
+        url.searchParams.set('dateType', mode);
+        url.searchParams.set('dateRange', periodRange(mode));
+        url.searchParams.set(seed.pageKey, String(seed.pageBase ?? 1));
+        const token = document.cookie.split(';').map(s => s.trim()).find(s => s.startsWith('_tb_token_='));
+        if (token) for (const name of ['token','_tb_token_']) if (url.searchParams.has(name)) url.searchParams.set(name,token.slice("_tb_token_=".length));
+        if (url.searchParams.has('_')) url.searchParams.set('_', String(Date.now()));
+        try {
+          const response = await originalFetch.call(window, url.href, {
+            credentials:'include', redirect:'manual', signal:AbortSignal.timeout(Math.min(5000, Math.max(1, deadline-Date.now())))
+          });
+          if (response.type === 'opaqueredirect' || [401,403,429].includes(response.status)) {
+            failures[mode] = {message:'平台要求检查登录或验证 请在生意参谋处理后重新识别',stop:true};
+            break;
+          }
+          const body = await response.json();
+          if (this.ownerUid !== owner || this.accountScope !== scope || (accountUid() && accountUid() !== owner)) break;
+          const message = explainedFailure(body);
+          const rows = seed.rowsPath.reduce((node,key) => node?.[key], body);
+          if (message || !response.ok || body?.success === false ||
+              (body?.code != null && !['0','200'].includes(String(body.code))) ||
+              !Array.isArray(rows) || !rows.every(rowOf(entity))) {
+            failures[mode] = {message:message || '平台未确认此周期 请在原榜单检查',stop:!message || /登录|验证/.test(message)};
+          } else if (rows.length) {
+            remember(url.href, body, owner);
+          } else {
+            // A successful response with a known empty list still confirms the endpoint.
+            const sig = signature(url);
+            if (!this.accountCaptures.some(c => c.signature === sig)) {
+              this.accountCaptures.unshift({...seed, id:crypto.randomUUID(), url:url.href, path:url.pathname,
+                signature:sig, body, capturedAt:new Date().toISOString(),
+                params:{...seed.params,dateType:mode,dateRange:url.searchParams.get('dateRange')}});
+              this.accountCaptures.length = Math.min(this.accountCaptures.length, MAX_CAPTURES);
+            }
+          }
+        } catch {
+          failures[mode] = {message:'周期识别中断 请检查生意参谋页面后重新识别',stop:true};
+        }
+        if (periods.slice(periods.indexOf(mode)+1).some(next => !existing.has(next)) &&
+            !failures[mode]?.stop && Date.now() + 1800 < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 1800));
+        }
+      }
+      return Object.fromEntries(Object.entries(failures).map(([mode,value]) => [mode,value.message]));
     },
     async page(id, page, expectedSignature, dateRange, categoryId) {
       if(accountUid() && accountUid()!==this.ownerUid)throw Error('账号发生变化 请重新识别当前账号');

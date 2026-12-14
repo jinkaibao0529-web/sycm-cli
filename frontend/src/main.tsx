@@ -226,7 +226,7 @@ function App() {
   async function checkConnection(expectedAccount = accountChoice) {
     setBusy(true);
     try {
-      setConnection(await api<Connection>("/connection/check", "POST", expectedAccount ? {account_id:expectedAccount} : {}));
+      setConnection(await api<Connection>("/connection/check", "POST", {discover_entity: entity, ...(expectedAccount ? {account_id:expectedAccount} : {})}));
     } catch (e) {
       notify((e as Error).message, true);
     } finally {
@@ -442,7 +442,7 @@ function App() {
                 <ArrowUpRight size={14} />
               </button>
               <div className="version">
-                基于 sycm-cli<span>v0.4.1</span>
+                基于 sycm-cli<span>v0.4.2</span>
               </div>
             </div>
           </aside>
