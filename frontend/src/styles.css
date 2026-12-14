@@ -1786,3 +1786,7 @@ th,
 .category-control label { font-size: 13px; font-weight: 600; }
 .category-control small { font-size: 12px; color: var(--muted); line-height: 1.6; }
 .product-title a { color: var(--accent, #2257d6); text-decoration: underline; text-underline-offset: 3px; }
+
+.account-control { margin: 0 20px 20px; max-width: 720px; }
+.account-control small { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.account-history-filter { max-width: 520px; margin-bottom: 20px; }

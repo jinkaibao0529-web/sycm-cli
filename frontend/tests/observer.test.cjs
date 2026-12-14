@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
 
-function harness() {
+function harness(uid = "") {
   let nextReply = null;
   class XHR {
     open() {}
@@ -34,7 +34,7 @@ function harness() {
   };
   const context = vm.createContext({
     window: w,
-    document: { cookie: "_tb_token_=fresh-token" },
+    document: { cookie: "_tb_token_=fresh-token" + (uid ? "; unb=" + uid : "") },
     location: {
       href: "https://sycm.taobao.com/mc/mq",
       origin: "https://sycm.taobao.com",
@@ -57,6 +57,7 @@ function harness() {
   return {
     w,
     requests,
+    document: context.document,
     setReply: (reply) => {
       nextReply = reply;
     },
@@ -303,4 +304,23 @@ for(const message of ['请完成人机验证','需要安全验证'])test('human 
 test('HTML human verification is not reported as schema change',async()=>{
  const h=await capturedDay();h.setReply({body:'<html><title>人机验证</title></html>'});
  await assert.rejects(()=>h.w.__sycmMarket.page(h.c.id,21,h.c.signature,'2025-01-15|2025-01-15'),/平台要求验证/);
+});
+
+test('changing accounts clears live captures and categories and rejects another account cache',async()=>{
+ const h=harness('A');const source=h.w.__sycmMarket;source.bindAccount('A','scope-A');
+ await h.w.fetch('https://sycm.taobao.com/mc/mq/item/rank.json?page=1&cateId=1');await new Promise(r=>setImmediate(r));
+ const saved=source.inspect();assert.equal(saved.length,1);assert.equal(saved[0].account_scope,'scope-A');
+ h.document.cookie='unb=B';source.bindAccount('B','scope-B');source.restore(saved);
+ source.restoreCategories([{id:'1',name:'账号A类目',label:'账号A类目',schema_version:2,account_scope:'scope-A'}]);
+ assert.equal(source.inspect().length,0);assert.equal(source.categoryOptions().length,0);
+ await assert.rejects(()=>source.page(saved[0].id,1,saved[0].signature));
+ await h.w.fetch('https://sycm.taobao.com/mc/mq/item/rank.json?page=1&cateId=2');await new Promise(r=>setImmediate(r));
+ assert.equal(source.inspect()[0].params.cateId,'2');assert.equal(source.inspect()[0].account_scope,'scope-B');
+});
+
+for(const uid of ['A',''])test('late response from old or unbound account is discarded: '+uid,async()=>{
+ const h=harness(uid);if(uid)h.w.__sycmMarket.bindAccount(uid,'scope-'+uid);
+ const pending=h.w.fetch('https://sycm.taobao.com/mc/mq/item/rank.json?page=1&cateId=1');
+ h.document.cookie='unb=B';h.w.__sycmMarket.bindAccount('B','scope-B');
+ await pending;await new Promise(r=>setImmediate(r));assert.equal(h.w.__sycmMarket.inspect().length,0);
 });

@@ -6,27 +6,30 @@ async function handleMarket(job) {
   const who = await loginNow();
   if (!who.uid) return { id: job.id, error: '请先在 Chrome 登录生意参谋', who };
   try {
+    const accountId=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(String(who.uid))))].map(x=>x.toString(16).padStart(2,'0')).join('');
+    if(job.market.account_id && job.market.account_id!==accountId)throw Error('账号发生变化 已停止 请重新识别当前账号');
     const tabs = await chrome.tabs.query({ url: 'https://sycm.taobao.com/*' });
-    const cacheKey='market_profiles:'+who.uid;
+    const cacheKey='market_profiles_v4:'+who.uid;
     const saved=(await chrome.storage.local.get(cacheKey))[cacheKey]||[];
-    const categoryKey='market_categories_v2:'+who.uid;
+    const categoryKey='market_categories_v4:'+who.uid;
     const savedCategories=(await chrome.storage.local.get(categoryKey))[categoryKey]||[];
-    const categories=new Map(savedCategories.filter(c=>c.schema_version===2&&/^[1-9][0-9]{0,23}$/.test(c.id)).map(c=>[c.id,c]));
+    const categories=new Map(savedCategories.filter(c=>c.account_scope===accountId&&c.schema_version===2&&/^[1-9][0-9]{0,23}$/.test(c.id)).map(c=>[c.id,c]));
     const results = [];
     const diagnostics = [];
     for (const tab of tabs) {
       if (tab.url?.endsWith('/robots.txt')) continue;
       await chrome.scripting.executeScript({target:{tabId:tab.id},world:'MAIN',files:['market-observer.js']});
       const [result] = await chrome.scripting.executeScript({
-        target: { tabId: tab.id }, world: 'MAIN', args: [job.market,saved,savedCategories],
-        func: async (command,cached,cachedCategories) => {
+        target: { tabId: tab.id }, world: 'MAIN', args: [job.market,saved,savedCategories,String(who.uid),accountId],
+        func: async (command,cached,cachedCategories,accountUid,accountScope) => {
           const source = window.__sycmMarket;
+          source?.bindAccount?.(accountUid,accountScope);
           if(source?.restore)source.restore(cached);
           if(source?.restoreCategories)source.restoreCategories(cachedCategories);
           const diag = {page:location.origin+location.pathname,observer:!!source,observer_version:source?.version,requests:performance.getEntriesByType('resource').map(x=>{try{return new URL(x.name)}catch{return null}}).filter(u=>u&&u.origin===location.origin&&/json|rank|market/.test(u.pathname)).slice(-25).map(u=>u.pathname),observations:source?.observations||[]};
           if (!source) return { profiles: [], diagnostic:diag };
           if (command.op === 'inspect') { await source.refreshCategories?.(); return { profiles: source.inspect(), categories:source.categoryOptions?.()||[], diagnostic:diag }; }
-          if (!source.captures.some(c => c.id === command.capture_id)) return null;
+          if (!source.accountCaptures.some(c => c.id === command.capture_id)) return null;
           try { return await source.page(command.capture_id, command.page, command.signature,command.date_range,command.category_id); }
           catch (error) { return { error: error.message }; }
         },
@@ -37,7 +40,7 @@ async function handleMarket(job) {
         return { id: job.id, market: result.result, who, ...(who.uid !== after.uid ? { whoAfter: after } : {}) };
       }
       if (result?.result?.profiles) results.push(...result.result.profiles);
-      for(const c of result?.result?.categories||[]) categories.set(c.id,c);
+      for(const c of result?.result?.categories||[]) if(c.account_scope===accountId)categories.set(c.id,c);
       if (result?.result?.diagnostic) diagnostics.push(result.result.diagnostic);
     }
     if (job.market.op === 'page') throw Error('未找到原市场榜单页面 请保持标签页打开并重新识别');

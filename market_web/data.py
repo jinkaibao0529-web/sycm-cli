@@ -71,6 +71,10 @@ def connect():
         conn.close()
 
 
+def public_account_id(account_key):
+    return hashlib.sha256(('market-account:' + str(account_key)).encode()).hexdigest()
+
+
 def init():
     with connect() as c:
         c.executescript('''
@@ -81,11 +85,19 @@ def init():
           total INTEGER, count INTEGER DEFAULT 0, message TEXT NOT NULL DEFAULT '',
           missing TEXT NOT NULL DEFAULT '[]', account_key TEXT
         );
+        CREATE TABLE IF NOT EXISTS accounts (
+          id TEXT PRIMARY KEY, label TEXT NOT NULL, browser_instance TEXT, last_seen TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS items (
           task_id TEXT NOT NULL, identity TEXT NOT NULL, position INTEGER NOT NULL,
           data TEXT NOT NULL, PRIMARY KEY(task_id, identity)
         );
         ''')
+        for row in c.execute('SELECT id,profile,account_key FROM tasks').fetchall():
+            profile=json.loads(row['profile']); key=profile.get('account_key') or row['account_key']
+            if key and not profile.get('account_id'):
+                profile['account_id']=public_account_id(key)
+                c.execute('UPDATE tasks SET profile=? WHERE id=?',(json.dumps(profile,ensure_ascii=False),row['id']))
 
 
 def recover():
@@ -104,7 +116,15 @@ def update_task(task_id: str, **values):
 def task_dict(row) -> dict:
     result = dict(row)
     result['profile'] = json.loads(result['profile'])
+    key = result['profile'].get('account_key') or result.get('account_key')
+    account_id = result['profile'].get('account_id') or (public_account_id(key) if key else None)
+    if account_id:
+        result['profile']['account_id'] = account_id
+        with connect() as c:
+            account=c.execute('SELECT label FROM accounts WHERE id=?',(account_id,)).fetchone()
+        result['profile'].setdefault('account_label', account['label'] if account else '账号 ' + account_id[:8])
     result['profile'].pop('account_key', None)
+    result['profile'].pop('account_scope', None)
     result['missing'] = json.loads(result['missing'])
     result.pop('account_key', None)
     return result
@@ -169,3 +189,21 @@ def save_rows(task_id, rows, position):
 
 def fingerprint(rows):
     return hashlib.sha256(json.dumps(rows, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def register_account(account_id, label, browser_instance):
+    label = str(label or ('账号 ' + account_id[:8]))[:80]
+    with connect() as c:
+        c.execute('INSERT INTO accounts VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,browser_instance=excluded.browser_instance,last_seen=excluded.last_seen',
+                  (account_id,label,browser_instance,now()))
+    return label
+
+
+def account_list():
+    with connect() as c:
+        records = {r['id']: dict(r) for r in c.execute('SELECT * FROM accounts')}
+        for r in c.execute('SELECT profile,account_key FROM tasks'):
+            p=json.loads(r['profile']); private=p.get('account_key') or r['account_key']; key=p.get('account_id') or (public_account_id(private) if private else None)
+            if key and key not in records:
+                records[key]={'id':key,'label':p.get('account_label') or '账号 '+key[:8],'browser_instance':p.get('browser_instance'),'last_seen':''}
+    return sorted(records.values(),key=lambda a:a['last_seen'],reverse=True)

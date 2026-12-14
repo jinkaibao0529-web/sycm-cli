@@ -211,3 +211,6 @@ The six-mode group extends the existing restrained ledger. Use the existing coba
 
 ## Market shops and browser selection
 Existing Operate surface retains its white, ink and blue system. Product/shop selection uses the incumbent Button states; the category selector uses the same labeled native select as sources. Browser ambiguity presents explicit choices, and settings offers rediscovery. Task preview always labels its own category and period independently of draft controls. Store rows use real shop links and distinguish shop IDs from seller IDs. Reuse existing reduced-motion behavior, panel entry/exit and button feedback.
+
+## Account context
+Account selection uses the incumbent labeled native select in the collection panel. The currently identified account is explicit and manual Chrome login instructions sit beside the control. Historical tasks use a separate account filter; preview and export retain their task identity. Account changes clear draft category, period and previous preview. Controls disable during an active task; existing motion and reduced-motion rules apply.

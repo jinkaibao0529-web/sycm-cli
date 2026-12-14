@@ -2,8 +2,12 @@
 // Request URLs (including anti-CSRF parameters) stay in page memory, never local storage.
 (() => {
   const previous = window.__sycmMarket;
-  if (previous?.version === 15) return;
+  if (previous?.version === 17) return;
   const MAX_CAPTURES = 128;
+  function accountUid() {
+    const value=document.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith('unb='));
+    try {return value?decodeURIComponent(value.slice(4)):'';} catch {return '';}
+  }
   const blocked = /(^|[/.])(add|create|update|delete|remove|save|submit|cancel|set|edit|upload|apply|bind|unbind)([/.]|$)/i;
   const sensitive = /token|cookie|session|csrf|secret|password|sign|^_$|^t$/i;
   const pageNames = ['page', 'pageNo', 'pageNum', 'currentPage', 'pageIndex'];
@@ -35,7 +39,7 @@
     if (Array.isArray(value)) {
       if(value.length>=3 && /^[0-9]{1,24}$/.test(String(value[1])) && Number(value[1])>0 && typeof value[2]==='string' && value[2].trim()) {
         const id=String(value[1]);
-        window.__sycmMarket.categoryCatalogV2.set(id,{id,name:value[2].trim(),label:value[2].trim(),parent_id:String(value[0]??''),schema_version:2});
+        state.accountCatalog.set(id,{id,name:value[2].trim(),label:value[2].trim(),parent_id:String(value[0]??''),schema_version:2});
         return;
       }
       for (const node of value) categoryRows(node, trail, depth + 1); return;
@@ -45,7 +49,7 @@
     let next = trail;
     if (id != null && typeof name === 'string' && name.trim() && /^[0-9]{1,24}$/.test(String(id)) && Number(id)>0) {
       next = [...trail, name.trim()];
-      window.__sycmMarket.categoryCatalogV2.set(String(id), {id:String(id),name:name.trim(),label:next.join(' / '),schema_version:2});
+      state.accountCatalog.set(String(id), {id:String(id),name:name.trim(),label:next.join(' / '),schema_version:2});
     }
     for (const [key, child] of Object.entries(value)) if (child && typeof child === 'object' && !['parent','parentNode'].includes(key)) categoryRows(child, next, depth + 1);
   }
@@ -95,12 +99,16 @@
     if(typeof value !== 'object') return typeof value;
     return Object.fromEntries(Object.entries(value).slice(0,25).map(([k,v])=>[k,shape(v,depth+1)]));
   }
-  function remember(urlString, body) {
+  function remember(urlString, body, requestOwner = accountUid() || state.ownerUid) {
     try {
+      if(state.ownerUid && !requestOwner)return;
+      const current=accountUid() || state.ownerUid;
+      if(requestOwner && current && requestOwner!==current)return;
+      if(current && state.ownerUid!==current)state.bindAccount(current);
       const url = new URL(urlString, location.href);
       if (url.origin === location.origin && /^\/(mc|market)\//.test(url.pathname)) {
         const summary = {shape:shape(body?.data),code:typeof body?.code === "number" ? body.code : undefined,path:url.pathname,type:typeof body?.data,keys:Object.keys(body||{}).slice(0,12),dataKeys:body?.data&&typeof body.data==='object'?Object.keys(body.data).slice(0,15):[]};
-        window.__sycmMarket.observations = [...window.__sycmMarket.observations.filter(x=>x.path!==summary.path),summary].slice(-25);
+        state.observations = [...state.observations.filter(x=>x.path!==summary.path),summary].slice(-25);
       }
       if (url.origin === location.origin && /cate|category/i.test(url.pathname) && !blocked.test(url.pathname)) categoryRows(body);
       if (!accepted(url)) return;
@@ -108,7 +116,7 @@
       if (!found) return;
       const sig = signature(url);
       const pageKey = pageNames.find(k => url.searchParams.has(k)) || null;
-      const old = window.__sycmMarket.captures.find(c => c.signature === sig);
+      const old = state.accountCaptures.find(c => c.signature === sig);
       const capture = {
         id: old?.id || crypto.randomUUID(), signature: sig, url: url.href,
         path: url.pathname, rowsPath: found.path, body, capturedAt: new Date().toISOString(),
@@ -116,16 +124,23 @@
         pageBase: old?.pageBase ?? (pageKey === 'pageIndex' && url.searchParams.get(pageKey) === '0' ? 0 : 1),
         params: Object.fromEntries([...url.searchParams].filter(([k]) => !sensitive.test(k) && !pageNames.includes(k))),
       };
-      const captures = window.__sycmMarket.captures.filter(c => c.id !== capture.id);
+      const captures = state.accountCaptures.filter(c => c.id !== capture.id);
       captures.unshift(capture);
-      window.__sycmMarket.captures = captures.slice(0, MAX_CAPTURES);
+      state.accountCaptures = captures.slice(0, MAX_CAPTURES);
     } catch (_) { /* Non-JSON/background traffic is not a market dataset. */ }
   }
 
   const originalFetch = window.fetch;
   const state = window.__sycmMarket = {
-    categories: new Map(), categoryCatalogV2: previous?.categoryCatalogV2 || new Map(),
-    captures: previous?.captures || [], observations: previous?.observations || [], version: 15,
+    categories: new Map(), categoryCatalogV2:new Map(), captures:[],
+    accountCatalog: previous?.version>=16 ? previous.accountCatalog : new Map(),
+    ownerUid: previous?.version>=16 ? previous.ownerUid : accountUid(),
+    accountCaptures: previous?.version>=16 ? previous.accountCaptures : [],
+    observations: [], version: 17,
+    bindAccount(uid, scope) {
+      if(this.ownerUid!==uid){this.accountCaptures=[];this.accountCatalog=new Map();this.observations=[];this.categoryRefresh=null;}
+      this.ownerUid=uid; this.accountScope=scope;
+    },
     refreshCategories() {
       if(this.categoryRefresh) return this.categoryRefresh;
       const resources=typeof performance === 'undefined' ? [] : performance.getEntriesByType('resource');
@@ -134,20 +149,21 @@
         const u=new URL(r.name,location.href);
         if(u.origin===location.origin && /^\/(mc|market|common)\//.test(u.pathname) && /cateInfo|category|cateTree/i.test(u.pathname) && !blocked.test(u.pathname)) urls.set(u.pathname,u.href);
       } catch(_) {}
+      const owner=this.ownerUid;
       this.categoryLoading=urls.size>0;
       this.categoryRefresh=Promise.all([...urls.values()].slice(-3).map(async url=>{
         try {
           const response=await originalFetch.call(window,url,{credentials:'include',signal:AbortSignal.timeout(8000)});
-          if(response.ok) { const body=await response.json(); remember(url,body); }
+          if(response.ok) { const body=await response.json(); remember(url,body,owner); }
         } catch(_) {}
       })).finally(()=>{this.categoryLoading=false;});
       return this.categoryRefresh;
     },
     inspect() {
       void this.refreshCategories();
-      return this.captures.map((c,i) => ({
+      return this.accountCaptures.map((c,i) => ({
         ...(i===0 ? {category_options:this.categoryOptions(),category_loading:!!this.categoryLoading} : {}),
-        id: c.id, signature: c.signature, path: c.path, params: c.params, entity_type: kindOf(new URL(c.url)),
+        account_scope:this.accountScope, id: c.id, signature: c.signature, path: c.path, params: c.params, entity_type: kindOf(new URL(c.url)),
         captured_at: c.capturedAt, page_key: c.pageKey, source_page: c.sourcePage,
         rows_path: c.rowsPath, page_base: c.pageBase ?? 1,
         token_names: [...new URL(c.url).searchParams.keys()].filter(k=>['token','_tb_token_'].includes(k)),
@@ -156,19 +172,20 @@
       }));
     },
     categoryOptions() {
-      for (const c of this.captures) {
+      for (const c of this.accountCaptures) {
         const id = c.params.cateId ?? c.params.categoryId;
-        if (id != null && /^[1-9][0-9]{0,23}$/.test(String(id)) && !this.categoryCatalogV2.has(String(id))) this.categoryCatalogV2.set(String(id), {id:String(id),name:c.params.cateName || c.params.categoryName || '类目 '+id,label:c.params.cateName || c.params.categoryName || '类目 '+id,schema_version:2});
+        if (id != null && /^[1-9][0-9]{0,23}$/.test(String(id)) && !this.accountCatalog.has(String(id))) this.accountCatalog.set(String(id), {id:String(id),name:c.params.cateName || c.params.categoryName || '类目 '+id,label:c.params.cateName || c.params.categoryName || '类目 '+id,schema_version:2});
       }
-      return [...this.categoryCatalogV2.values()];
+      return [...this.accountCatalog.values()].map(c=>({...c,account_scope:this.accountScope}));
     },
     restoreCategories(categories) {
-      for (const c of categories || []) if (c.schema_version===2 && /^[1-9][0-9]{0,23}$/.test(c.id) && typeof c.name === 'string' && typeof c.label === 'string') this.categoryCatalogV2.set(c.id, {id:c.id,name:c.name,label:c.label,schema_version:2});
+      for (const c of categories || []) if ((!this.accountScope || c.account_scope===this.accountScope) && c.schema_version===2 && /^[1-9][0-9]{0,23}$/.test(c.id) && typeof c.name === 'string' && typeof c.label === 'string') this.accountCatalog.set(c.id, {id:c.id,name:c.name,label:c.label,schema_version:2});
     },
     restore(profiles) {
       for (const p of profiles) {
         try {
-          if (this.captures.some(c=>c.id===p.id)) continue;
+          if(this.accountScope && p.account_scope!==this.accountScope)continue;
+          if (this.accountCaptures.some(c=>c.id===p.id)) continue;
           if (!Array.isArray(p.rows_path) || p.rows_path.length>6 || !p.rows_path.every(k=>typeof k==='string')) continue;
           const u=new URL(p.path,location.origin);
           if(!accepted(u)) continue;
@@ -176,14 +193,15 @@
           if(signature(u.href)!==p.signature)continue;
           if(p.page_key&&pageNames.includes(p.page_key))u.searchParams.set(p.page_key,String(p.page_base===0?0:1));
           for(const k of p.token_names||[])if(['token','_tb_token_'].includes(k))u.searchParams.set(k,'');
-          this.captures.push({id:p.id,signature:p.signature,url:u.href,path:p.path,rowsPath:p.rows_path,pageKey:p.page_key,
+          this.accountCaptures.push({id:p.id,signature:p.signature,url:u.href,path:p.path,rowsPath:p.rows_path,pageKey:p.page_key,
             pageBase:p.page_base??1,params:p.params,capturedAt:p.captured_at,sourcePage:p.source_page,sampleCount:p.sample_count,total:p.total});
         } catch (_) {}
       }
-      this.captures=this.captures.slice(0,MAX_CAPTURES);
+      this.accountCaptures=this.accountCaptures.slice(0,MAX_CAPTURES);
     },
     async page(id, page, expectedSignature, dateRange, categoryId) {
-      const c = this.captures.find(c => c.id === id);
+      if(accountUid() && accountUid()!==this.ownerUid)throw Error('账号发生变化 请重新识别当前账号');
+      const c = this.accountCaptures.find(c => c.id === id);
       if (!c || c.signature !== expectedSignature) throw Error('页面来源已变化 请重新识别市场榜单');
       if (!Number.isSafeInteger(page) || page < 1 || page > 10000) throw Error('页码无效');
       const url = new URL(c.url);
@@ -202,7 +220,7 @@
         url.searchParams.set('dateRange',dateRange);
       }
       if (categoryId != null) {
-        const category = this.categoryCatalogV2.get(String(categoryId));
+        const category = this.accountCatalog.get(String(categoryId));
         const key = ['cateId','categoryId'].find(k => url.searchParams.has(k));
         if (!category || !key || !/^[1-9][0-9]{0,23}$/.test(String(categoryId))) throw Error('类目尚未从平台识别 请打开平台类目选择器后重新识别');
         url.searchParams.set(key,String(categoryId));
@@ -239,12 +257,13 @@
     },
   };
   window.fetch = async function(input, init) {
+    const requestOwner=accountUid() || state.ownerUid;
     const response = await originalFetch.apply(this, arguments);
     const method = init?.method || (input instanceof Request ? input.method : 'GET');
     if (method.toUpperCase() === 'GET') {
       try {
         const u = new URL(input instanceof Request ? input.url : input, location.href);
-        if (u.origin === location.origin && (/^\/(mc|market)\//.test(u.pathname) || /cate|category/i.test(u.pathname))) response.clone().json().then(body => remember(u.href, body)).catch(() => {});
+        if (u.origin === location.origin && (/^\/(mc|market)\//.test(u.pathname) || /cate|category/i.test(u.pathname))) response.clone().json().then(body => remember(u.href, body, requestOwner)).catch(() => {});
       } catch (_) {}
     }
     return response;
@@ -252,13 +271,14 @@
   const xhrOpen = XMLHttpRequest.prototype.open;
   const xhrSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function(method, url) {
+    this.__marketOwner=accountUid() || state.ownerUid;
     this.__marketRead = String(method).toUpperCase() === 'GET' ? String(url) : null;
     return xhrOpen.apply(this, arguments);
   };
   XMLHttpRequest.prototype.send = function() {
     if (this.__marketRead) this.addEventListener('load', () => {
       try {
-        if (this.status === 200) remember(this.__marketRead, this.responseType === 'json' ? this.response : JSON.parse(this.responseText));
+        if (this.status === 200) remember(this.__marketRead, this.responseType === 'json' ? this.response : JSON.parse(this.responseText),this.__marketOwner);
       } catch (_) {}
     }, { once: true });
     return xhrSend.apply(this, arguments);

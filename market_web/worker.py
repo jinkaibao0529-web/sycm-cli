@@ -8,7 +8,7 @@ import random
 import sys
 import time
 
-from .data import fields_for, entity_of, connect, fingerprint, get_task, init, normalize, root, save_rows, update_task
+from .data import public_account_id, fields_for, entity_of, connect, fingerprint, get_task, init, normalize, root, save_rows, update_task
 
 
 def emit(value):
@@ -32,7 +32,7 @@ class MarketConnection:
         except BaseException:
             self.server.stop()
             raise
-        if version_tuple(self.server.version_of(self.browser_instance)) < version_tuple('1.1.3'):
+        if version_tuple(self.server.version_of(self.browser_instance)) < version_tuple('1.2.0'):
             self.server.stop()
             raise RuntimeError('请刷新取数桥扩展 更新为本工具附带的新版')
         return self
@@ -45,6 +45,7 @@ class MarketConnection:
         if result.get('error'):
             raise RuntimeError(result['error'])
         self.account_key = hashlib.sha256(str(result['who']['uid']).encode()).hexdigest()
+        self.account_label = str(result['who'].get('nick') or ('账号 ' + self.account_key[:8]))[:80]
         return result['market']
 
     def __exit__(self, *_):
@@ -86,7 +87,7 @@ def collect(task_id):
                     raise RuntimeError('已达到配置的请求上限 已停止并保留完成部分')
                 update_task(task_id, message=f'正在读取第 {page} 页')
                 data = conn.ask(op='page', capture_id=profile['id'], page=page, signature=profile['signature'],
-                                date_range=profile.get('request_date_range'), category_id=profile.get('request_category_id'))
+                                date_range=profile.get('request_date_range'), category_id=profile.get('request_category_id'), account_id=profile_account)
                 with connect() as c:
                     expected = c.execute('SELECT account_key FROM tasks WHERE id=?', (task_id,)).fetchone()[0]
                 if profile_account != conn.account_key or (expected and expected != conn.account_key):
@@ -165,15 +166,18 @@ def main():
                         if c.get('schema_version') == 2 and str(c.get('id', '')).isdigit() and int(c['id']) > 0:
                             categories[str(c['id'])] = c
                     p.pop('category_loading', None)
+                    p.pop('account_scope', None)
                 data['categories'] = list(categories.values())
                 for p in data.get('profiles', []):
                     p['account_key'] = conn.account_key
+                    p['account_id'] = public_account_id(conn.account_key)
+                    p['account_label'] = conn.account_label
                     p['browser_instance'] = conn.browser_instance
                     category = categories.get(str(p.get('params', {}).get('cateId') or p.get('params', {}).get('categoryId')))
                     p.pop('category_label', None)
                     if category:
                         p['category_label'] = category.get('label') or category['name']
-                emit({'ok': True, **data, 'browser_instance': conn.browser_instance, 'extension_version': conn.server.version_of(conn.browser_instance)})
+                emit({'ok': True, **data, 'account_id': public_account_id(conn.account_key), 'account_label':conn.account_label, 'browser_instance': conn.browser_instance, 'extension_version': conn.server.version_of(conn.browser_instance)})
         except Exception as error:
             from .browsers import BrowserChoiceRequired
             if isinstance(error, BrowserChoiceRequired):

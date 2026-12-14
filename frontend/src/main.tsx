@@ -53,6 +53,7 @@ import {
   statusLabel,
   dateLabel,
   categoryLabel,
+  type Account,
   type Connection,
   type Item,
   type Profile,
@@ -120,6 +121,16 @@ function App() {
   const [showDetails, setShowDetails] = useState(false);
   const [entity, setEntity] = useState<"item" | "shop">("item");
   const [categoryId, setCategoryId] = useState("");
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accountChoice, setAccountChoice] = useState("");
+  const [historyAccount, setHistoryAccount] = useState("*");
+  const [accountTasks, setAccountTasks] = useState<Task[]>([]);
+  const visibleTasks = historyAccount === "*" ? tasks : historyAccount === "legacy" ? tasks.filter(t=>!t.profile.account_id) : accountTasks;
+  const workspaceAccount = connection.selected_account_id || connection.account_id;
+  useEffect(() => {
+    setCategoryId(""); setProfileId(""); setPeriodChoice(null); setSelectedId(null); setQuery(""); setPage(1);
+    if(workspaceAccount)setHistoryAccount(workspaceAccount);
+  }, [workspaceAccount]);
   const selected = tasks.find((t) => t.id === selectedId) || null;
   const running = tasks.find((t) => activeTask(t));
   const sources = connection.profiles.filter(p => entityOf(p) === entity);
@@ -136,19 +147,23 @@ function App() {
   const notify = (text: string, error = false) => setToast({ text, error });
 
   const refresh = useCallback(async () => {
-    const [c, t] = await Promise.all([
+    const [c, t, a, scoped] = await Promise.all([
       api<Connection>("/connection"),
       api<{ tasks: Task[] }>("/tasks"),
+      api<{ accounts?: Account[] }>("/accounts"),
+      historyAccount !== "*" && historyAccount !== "legacy" ? api<{tasks:Task[]}>(`/tasks?account_id=${encodeURIComponent(historyAccount)}`) : Promise.resolve({tasks:[]}),
     ]);
     setConnection(c);
+    setAccounts(a.accounts || []);
+    setAccountTasks(scoped.tasks);
     setTasks(t.tasks);
     setProfileId((previous) =>
       c.profiles.some((p) => p.id === previous)
         ? previous
         : c.profiles[0]?.id || "",
     );
-    setSelectedId((previous) => previous || t.tasks.find(t => entityOf(t.profile) === entity)?.id || null);
-  }, [entity]);
+    setSelectedId((previous) => previous || t.tasks.find(t => entityOf(t.profile) === entity && (!(c.selected_account_id || c.account_id) || t.profile.account_id === (c.selected_account_id || c.account_id)))?.id || null);
+  }, [entity, historyAccount]);
   useEffect(() => {
     let mounted = true;
     initSession()
@@ -208,10 +223,10 @@ function App() {
     };
   }, [selectedId, page, query, selected?.count, selected?.status]);
 
-  async function checkConnection() {
+  async function checkConnection(expectedAccount = accountChoice) {
     setBusy(true);
     try {
-      setConnection(await api<Connection>("/connection/check", "POST"));
+      setConnection(await api<Connection>("/connection/check", "POST", expectedAccount ? {account_id:expectedAccount} : {}));
     } catch (e) {
       notify((e as Error).message, true);
     } finally {
@@ -414,7 +429,7 @@ function App() {
                 <ArrowUpRight size={14} />
               </button>
               <div className="version">
-                基于 sycm-cli<span>v0.3.2</span>
+                基于 sycm-cli<span>v0.4.0</span>
               </div>
             </div>
           </aside>
@@ -533,7 +548,7 @@ function App() {
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={checkConnection}
+                        onClick={() => checkConnection()}
                         disabled={checking || busy || !!running}
                       >
                         <RefreshCw
@@ -589,6 +604,15 @@ function App() {
                           </Button>
                         ))}
                       </div>
+                      <motion.div className="account-control field" layout {...fade}>
+                        <label htmlFor="market-account">采集账号</label>
+                        <div className="select-wrap"><select id="market-account" aria-label="采集账号" value={accountChoice} disabled={checking || busy || !!running}
+                          onChange={e => {setAccountChoice(e.target.value);setCategoryId("");setSelectedId(null);void checkConnection(e.target.value);}}>
+                          <option value="">识别 Chrome 当前登录账号</option>
+                          {accounts.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
+                        </select><ChevronDown size={14}/></div>
+                        <small>当前已识别 {connection.account_label || "尚未识别"} 换店铺时先在 Chrome 手动登录并刷新榜单 再识别账号</small>
+                      </motion.div>
                       <PeriodPicker
                         profile={profile}
                         disabled={checking || busy}
@@ -804,7 +828,7 @@ function App() {
                           </h2>
                           <p>
                             {selected
-                              ? `${categoryLabel(selected.profile)} · ${dateLabel(selected.profile)} · ${niceTime(selected.created_at)} 采集 · ${selected.profile.period?.kind || "区间数据保留平台原文"}`
+                              ? `${selected.profile.account_label ? selected.profile.account_label + " · " : ""}${categoryLabel(selected.profile)} · ${dateLabel(selected.profile)} · ${niceTime(selected.created_at)} 采集 · ${selected.profile.period?.kind || "区间数据保留平台原文"}`
                               : "连接后读取真实榜单 支持预览和 Excel 导出"}
                           </p>
                         </div>
@@ -1065,14 +1089,17 @@ function App() {
                         返回榜单
                       </Button>
                     </div>
+                    <label className="field account-history-filter"><span>记录所属账号</span><div className="select-wrap"><select aria-label="记录所属账号" value={historyAccount} onChange={e=>setHistoryAccount(e.target.value)}>
+                      <option value="*">全部账号</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}<option value="legacy">归属未识别的旧任务</option>
+                    </select><ChevronDown size={14}/></div></label>
                     <section className="history-panel">
                       <div className="history-summary">
                         <History size={17} />
                         <strong>最近的采集</strong>
-                        <span>{tasks.length} 个任务</span>
+                        <span>{visibleTasks.length} 个任务</span>
                       </div>
-                      {tasks.length ? (
-                        tasks.map((task) => (
+                      {visibleTasks.length ? (
+                        visibleTasks.map((task) => (
                           <motion.div
                             layout
                             key={task.id}
@@ -1088,7 +1115,7 @@ function App() {
                               )}
                             </span>
                             <div className="history-copy">
-                              <strong>{entityOf(task.profile) === "shop" ? "店铺榜" : "商品榜"} · {categoryLabel(task.profile)}</strong>
+                              <strong>{task.profile.account_label || "旧任务未记录账号名称"} · {entityOf(task.profile) === "shop" ? "店铺榜" : "商品榜"} · {categoryLabel(task.profile)}</strong>
                               <p>
                                 {dateLabel(task.profile)}
                                 <span className="dot-divider">·</span>

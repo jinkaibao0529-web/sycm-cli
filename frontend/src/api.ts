@@ -4,6 +4,8 @@ export type Profile = {
   path: string;
   params: Record<string, string>;
   captured_at: string;
+  account_id?: string;
+  account_label?: string;
   browser_instance?: string;
   entity_type?: "item" | "shop";
   category_label?: string;
@@ -43,10 +45,13 @@ export type PeriodOption = {
   end_date?: string;
 };
 export type Connection = {
+  selected_account_id?: string;
   ok: boolean;
   status: "idle" | "checking" | "ready" | "connected" | "offline";
   message: string;
   profiles: Profile[];
+  account_id?: string;
+  account_label?: string;
   browser_instance?: string;
   browsers?: { id: string; label: string; version: string }[];
   browser_selection_required?: boolean;
@@ -134,3 +139,5 @@ export const categoryLabel = (profile?: Profile) =>
     : "生意参谋当前类目");
 
 export const entityOf = (p?: Profile) => p?.entity_type || (/shop|seller|store/i.test(p?.path || "") ? "shop" : "item");
+
+export type Account = {id:string;label:string;browser_instance?:string;last_seen:string};
