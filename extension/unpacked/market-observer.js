@@ -2,7 +2,7 @@
 // Request URLs (including anti-CSRF parameters) stay in page memory, never local storage.
 (() => {
   const previous = window.__sycmMarket;
-  if (previous?.version === 18) return;
+  if (previous?.version === 21) return;
   const MAX_CAPTURES = 128;
   function accountUid() {
     const value=document.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith('unb='));
@@ -99,7 +99,7 @@
     if(typeof value !== 'object') return typeof value;
     return Object.fromEntries(Object.entries(value).slice(0,25).map(([k,v])=>[k,shape(v,depth+1)]));
   }
-  function remember(urlString, body, requestOwner = accountUid() || state.ownerUid) {
+  function remember(urlString, body, requestOwner = accountUid() || state.ownerUid, discovered = false) {
     try {
       if(state.ownerUid && !requestOwner)return;
       const current=accountUid() || state.ownerUid;
@@ -119,7 +119,7 @@
       const old = state.accountCaptures.find(c => c.signature === sig);
       const capture = {
         id: old?.id || crypto.randomUUID(), signature: sig, url: url.href,
-        path: url.pathname, rowsPath: found.path, body, capturedAt: new Date().toISOString(),
+        path: url.pathname, rowsPath: found.path, body, discovered, capturedAt: new Date().toISOString(),
         pageKey, sourcePage: location.origin + location.pathname,
         pageBase: old?.pageBase ?? (pageKey === 'pageIndex' && url.searchParams.get(pageKey) === '0' ? 0 : 1),
         params: Object.fromEntries([...url.searchParams].filter(([k]) => !sensitive.test(k) && !pageNames.includes(k))),
@@ -159,7 +159,7 @@
     accountCatalog: previous?.version>=16 ? previous.accountCatalog : new Map(),
     ownerUid: previous?.version>=16 ? previous.ownerUid : accountUid(),
     accountCaptures: previous?.version>=16 ? previous.accountCaptures : [],
-    observations: [], version: 18,
+    observations: [], version: 21,
     bindAccount(uid, scope) {
       if(this.ownerUid!==uid){this.accountCaptures=[];this.accountCatalog=new Map();this.observations=[];this.categoryRefresh=null;}
       this.ownerUid=uid; this.accountScope=scope;
@@ -185,6 +185,7 @@
     inspect() {
       void this.refreshCategories();
       return this.accountCaptures.map((c,i) => ({
+        discovered: !!c.discovered,
         ...(i===0 ? {category_options:this.categoryOptions(),category_loading:!!this.categoryLoading} : {}),
         account_scope:this.accountScope, id: c.id, signature: c.signature, path: c.path, params: c.params, entity_type: kindOf(new URL(c.url)),
         captured_at: c.capturedAt, page_key: c.pageKey, source_page: c.sourcePage,
@@ -216,7 +217,7 @@
           if(signature(u.href)!==p.signature)continue;
           if(p.page_key&&pageNames.includes(p.page_key))u.searchParams.set(p.page_key,String(p.page_base===0?0:1));
           for(const k of p.token_names||[])if(['token','_tb_token_'].includes(k))u.searchParams.set(k,'');
-          this.accountCaptures.push({id:p.id,signature:p.signature,url:u.href,path:p.path,rowsPath:p.rows_path,pageKey:p.page_key,
+          this.accountCaptures.push({discovered:!!p.discovered,id:p.id,signature:p.signature,url:u.href,path:p.path,rowsPath:p.rows_path,pageKey:p.page_key,
             pageBase:p.page_base??1,params:p.params,capturedAt:p.captured_at,sourcePage:p.source_page,sampleCount:p.sample_count,total:p.total});
         } catch (_) {}
       }
@@ -224,17 +225,25 @@
     },
     async discoverPeriods(entity) {
       if (location.pathname !== '/mc/free/market_rank') return null;
-      const seed = this.accountCaptures.find(c => {
+      const candidates = this.accountCaptures.filter(c => {
         const match = marketRank.exec(c.path);
         return match && match[1] === entity && c.pageKey && periods.includes(c.params.dateType);
-      });
-      if (!seed || !this.ownerUid || !this.accountScope) return null;
+      }).sort((a,b) => b.capturedAt.localeCompare(a.capturedAt));
+      // Keep the latest source's filters, preferring an offline template for its historical modes.
+      const latest = candidates.find(c => !c.discovered) || candidates[0];
+      if (!this.ownerUid || !this.accountScope) return null;
+      if (!latest) {
+        const label = entity === 'shop' ? '店铺榜' : '商品榜';
+        return { source: '未识别到当前账号的' + label + ' 请先打开生意参谋对应榜单并翻一页' };
+      }
       const owner = this.ownerUid;
       const scope = this.accountScope;
       const filterKey = c => JSON.stringify(Object.entries(c.params)
         .filter(([key, value]) => !['dateType','dateRange','pageSize','spm','callback'].includes(key) && value !== '')
         .sort(([a],[b]) => a.localeCompare(b)));
-      const same = this.accountCaptures.filter(c => marketRank.test(c.path) && kindOf(new URL(c.url)) === entity && filterKey(c) === filterKey(seed));
+      const same = candidates.filter(c => filterKey(c) === filterKey(latest));
+      const seed = same.find(c => c.path.includes('/offline/') && !c.discovered)
+        || same.find(c => c.path.includes('/offline/')) || latest;
       const existing = new Set(same.map(c => c.params.dateType));
       const failures = {};
       const deadline = Date.now() + 28000;
@@ -259,22 +268,38 @@
             failures[mode] = {message:'平台要求检查登录或验证 请在生意参谋处理后重新识别',stop:true};
             break;
           }
-          const body = await response.json();
+          const text = await response.text();
+          let body;
+          try {
+            body = JSON.parse(text);
+          } catch {
+            failures[mode] = {message: '平台未返回榜单数据 请检查原页面是否要求验证', stop: true};
+            break;
+          }
           if (this.ownerUid !== owner || this.accountScope !== scope || (accountUid() && accountUid() !== owner)) break;
           const message = explainedFailure(body);
-          const rows = seed.rowsPath.reduce((node,key) => node?.[key], body);
+          const challenge = [body?.message, body?.url, body?.data?.url, body?.data?.redirectUrl, body?.code]
+            .some(value => /_____tmd_____|\/punish(?:[/?]|$)|FAIL_SYS_USER_VALIDATE|FAIL_SYS_TRAFFIC_LIMIT/i.test(String(value ?? '')));
+          if (challenge) {
+            failures[mode] = {message:'平台要求验证 已停止识别 请在生意参谋处理后重试', stop:true};
+            break;
+          }
+          const knownRows = seed.rowsPath.reduce((node,key) => node?.[key], body);
+          const detected = Array.isArray(knownRows) && knownRows.every(rowOf(entity))
+            ? {rows:knownRows,path:seed.rowsPath} : findRows(body, [], 0, entity);
+          const rows = detected?.rows;
           if (message || !response.ok || body?.success === false ||
               (body?.code != null && !['0','200'].includes(String(body.code))) ||
               !Array.isArray(rows) || !rows.every(rowOf(entity))) {
-            failures[mode] = {message:message || '平台未确认此周期 请在原榜单检查',stop:!message || /登录|验证/.test(message)};
+            failures[mode] = {message:message || '平台未确认此周期 请在原榜单检查',stop:!!message && /登录|验证/.test(message)};
           } else if (rows.length) {
-            remember(url.href, body, owner);
+            remember(url.href, body, owner, true);
           } else {
             // A successful response with a known empty list still confirms the endpoint.
             const sig = signature(url);
             if (!this.accountCaptures.some(c => c.signature === sig)) {
               this.accountCaptures.unshift({...seed, id:crypto.randomUUID(), url:url.href, path:url.pathname,
-                signature:sig, body, capturedAt:new Date().toISOString(),
+                signature:sig, body, discovered:true, rowsPath:detected.path, capturedAt:new Date().toISOString(),
                 params:{...seed.params,dateType:mode,dateRange:url.searchParams.get('dateRange')}});
               this.accountCaptures.length = Math.min(this.accountCaptures.length, MAX_CAPTURES);
             }

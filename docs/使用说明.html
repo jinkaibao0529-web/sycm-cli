@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>市场观察 安装与使用手册</title><style>body{max-width:1000px;margin:40px auto;padding:0 24px;font:17px/1.85 "Microsoft YaHei",sans-serif;color:#182235;background:white}h1{font-size:30px;color:#153d92}h2{margin-top:2em;font-size:25px;color:#153d92}h3{margin-top:1.7em;font-size:21px}a{color:#2257d6;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%;font-size:15px}td,th{border:1px solid #ccd3de;padding:10px;text-align:left;vertical-align:top}th{background:#f2f5fa}img{max-width:100%;height:auto;border:1px solid #ddd;border-radius:12px}figure{margin:28px 0}figcaption{color:#526078;font-size:14px}li{margin:8px 0}.table-wrap{overflow-x:auto}@media(max-width:600px){body{font-size:16px;margin:20px auto;padding:0 14px}table{font-size:13px}td,th{padding:6px}}@media print{body{max-width:none;margin:0}table,figure{break-inside:avoid}}</style><body><h1>市场观察本地工作台｜安装与使用手册</h1>
-<p>适用版本：Windows v0.4.2 · 取数桥扩展 1.2.1</p>
+<p>适用版本：Windows v0.4.2 双账号验收版 · 取数桥扩展 1.2.1</p>
 <p>适用读者：没有编程经验，希望把生意参谋市场商品排行和店铺排行保存为 Excel 的用户。核对日期：2026-12-11。</p>
 <p>飞书在线版：<a href="https://waiunuasu7d.feishu.cn/docx/S2kXdj1pxodFUyxQISEcgje7nWb">https://waiunuasu7d.feishu.cn/docx/S2kXdj1pxodFUyxQISEcgje7nWb</a> （在线版更新待恢复飞书授权，本版步骤请以本地说明为准；访问权限由文档所有者管理）</p>
 <p>使用目标：按顺序完成解压、启动、安装取数桥、连接生意参谋、选择日期、采集和导出。首次使用从头操作；已经装好后直接看“每次使用的简短清单”。本手册的标题可通过飞书目录导航。</p>
@@ -106,5 +106,7 @@
 <h2>v0.4.1 从断点继续采集</h2>
 <p>遇到人机验证或意外中断，进入采集记录，打开原任务的预览。工作台会显示下一页，例如已保存20页时显示“从第21页继续”。点击“打开原榜单验证”可前往生意参谋，也可直接回已打开的原Chrome标签。手动完成验证并刷新原榜单后，回工作台点击继续。请使用任务原来的Chrome与登录账号，续采用原类目、日期和筛选条件。</p>
 <p>每页商品和页码一起保存，关闭或重启工作台后可重新打开任务继续。续采中再遇到验证会再次停止，已提交的页可导出。实时任务跨日后保留原数据，无法继续原当天的实时快照。</p>
-<h2>v0.4.2 一键识别统计周期</h2>
-<p>在目标账号的生意参谋市场排行打开商品或店铺榜，等当前列表显示。在工作台选择同种榜单并点“识别榜单”，取数桥会尝试补齐该来源缺少的周期。成功的周期才可选择，每个账号分别保存。平台要求登录或人机验证时，请手动处理后重新识别。</p></body></html>
+<h2>v0.4.2 双账号验收版</h2>
+<p>在目标账号的生意参谋市场排行打开商品或店铺榜，等当前列表显示。在工作台选择同种榜单并点“识别榜单”，取数桥会尝试补齐该来源缺少的周期。成功的周期才可选择，每个账号分别保存。平台要求登录或人机验证时，请手动处理后重新识别。</p>
+<p>如果之前下载过同名安装包，请从发布页重新下载并完整解压。关闭旧工作台后启动新版。Chrome 扩展已经指向原解压目录时，更新该目录中的文件并重新加载取数桥；改用新目录时，停用旧副本并从新目录的 extension/unpacked 加载。</p>
+<p>实测覆盖两个账号的店铺榜六个周期。各周期读取前两页，返回类目和日期与请求一致。切换账号后重新识别，工作台会显示当前账号自己的来源和类目。</p></body></html>

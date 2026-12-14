@@ -18,11 +18,11 @@ function harness(uid = "", market = false) {
     clone() {
       return this;
     },
-    json: async () => nextReply?.body ?? { data: { data: rows, total } },
+    json: async () => (typeof nextReply === "function" ? nextReply(requests.at(-1)) : nextReply?.body) ?? { data: { data: rows, total } },
     text: async () =>
       typeof nextReply?.body === "string"
         ? nextReply.body
-        : JSON.stringify(nextReply?.body ?? { data: { data: rows, total } }),
+        : JSON.stringify((typeof nextReply === "function" ? nextReply(requests.at(-1)) : nextReply?.body) ?? { data: { data: rows, total } }),
   });
   const w = {
     fetch: async (url) => {
@@ -348,7 +348,7 @@ test("one discovery confirms six modes without reusing another account's results
   source.bindAccount("B", "scope-B");
   source.restore(saved);
   assert.equal(source.inspect().length, 0);
-  assert.equal(await source.discoverPeriods("item"), null);
+  assert.match((await source.discoverPeriods("item")).source, /未识别到当前账号的商品榜/);
   assert.equal(h.requests.length, 6);
 });
 
@@ -363,4 +363,22 @@ test("platform verification stops automatic discovery and leaves remaining modes
   assert.match(issues.today, /验证/);
   assert.equal(source.inspect().length, 1);
   assert.equal(h.requests.length, 2);
+});
+
+test("a malformed period does not block later shop periods and each response supplies its own rows path", async () => {
+  const h = harness("A", true);
+  const source = h.w.__sycmMarket;
+  source.bindAccount("A", "scope-A");
+  const shops = [{shopId:"42", shopName:"店铺"}];
+  h.setReply({body:{data:{data:shops}}});
+  await h.w.fetch("https://sycm.taobao.com/mc/mq/mkt/shop/offline/rank.json?page=2&dateType=month&cateId=2");
+  await new Promise(setImmediate);
+  h.setReply(address => new URL(address).searchParams.get("dateType") === "recent7"
+    ? {code:0,data:{}} : {code:0,result:{list:shops}});
+  const issues = await source.discoverPeriods("shop");
+  assert.match(issues.recent7,/未确认/);
+  const results = source.inspect();
+  assert.equal(results.length,5);
+  assert(results.every(p => p.entity_type === "shop"));
+  assert.deepEqual(Array.from(results.find(p => p.params.dateType === "week").rows_path),["result","list"]);
 });
