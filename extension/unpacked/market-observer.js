@@ -2,7 +2,7 @@
 // Request URLs (including anti-CSRF parameters) stay in page memory, never local storage.
 (() => {
   const previous = window.__sycmMarket;
-  if (previous?.version === 21) return;
+  if (previous?.version === 23) return;
   const MAX_CAPTURES = 128;
   function accountUid() {
     const value=document.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith('unb='));
@@ -14,7 +14,15 @@
   const unbox = v => v && typeof v === 'object' && !Array.isArray(v) ? (v.value ?? v) : v;
   const itemRow = r => r && typeof r === 'object' &&
     (r.itemId != null || r.productId != null || r.auctionId != null || r.item?.id != null || r.item?.itemId != null) &&
-    (r.itemTitle != null || r.itemName != null || r.title != null || r.item?.title != null || r.item?.name != null);
+    (r.itemTitle != null || r.itemName != null || r.title != null || r.item?.title != null || r.item?.name != null ||
+      (/^[1-9][0-9]*$/.test(String(unbox(r.itemId ?? r.productId ?? r.auctionId ?? r.item?.id ?? r.item?.itemId))) &&
+       /^[1-9][0-9]*$/.test(String(unbox(r.cateRankId ?? r.rank ?? r.rankNum ?? r.ranking)))));
+
+  const verificationMarker = /_____tmd_____|\/punish(?:[/?]|$)|FAIL_SYS_USER_VALIDATE|FAIL_SYS_TRAFFIC_LIMIT/i;
+  function requiresVerification(payload) {
+    return [payload?.message, payload?.url, payload?.data?.url, payload?.data?.redirectUrl, payload?.code]
+      .some(value => typeof value === 'string' && verificationMarker.test(value));
+  }
 
   function explainedFailure(payload) {
     const raw=payload?.message||payload?.msg||payload?.errorMessage||payload?.error?.message||'';
@@ -159,7 +167,7 @@
     accountCatalog: previous?.version>=16 ? previous.accountCatalog : new Map(),
     ownerUid: previous?.version>=16 ? previous.ownerUid : accountUid(),
     accountCaptures: previous?.version>=16 ? previous.accountCaptures : [],
-    observations: [], version: 21,
+    observations: [], version: 23,
     bindAccount(uid, scope) {
       if(this.ownerUid!==uid){this.accountCaptures=[];this.accountCatalog=new Map();this.observations=[];this.categoryRefresh=null;}
       this.ownerUid=uid; this.accountScope=scope;
@@ -278,9 +286,7 @@
           }
           if (this.ownerUid !== owner || this.accountScope !== scope || (accountUid() && accountUid() !== owner)) break;
           const message = explainedFailure(body);
-          const challenge = [body?.message, body?.url, body?.data?.url, body?.data?.redirectUrl, body?.code]
-            .some(value => /_____tmd_____|\/punish(?:[/?]|$)|FAIL_SYS_USER_VALIDATE|FAIL_SYS_TRAFFIC_LIMIT/i.test(String(value ?? '')));
-          if (challenge) {
+          if (requiresVerification(body)) {
             failures[mode] = {message:'平台要求验证 已停止识别 请在生意参谋处理后重试', stop:true};
             break;
           }
@@ -353,6 +359,8 @@
       }
       if (url.searchParams.has('_')) url.searchParams.set('_', String(Date.now()));
       const response = await originalFetch.call(window, url.href, { credentials: 'include', signal: AbortSignal.timeout(30000) });
+      if (verificationMarker.test(new URL(response.url).pathname) || response.status === 429)
+        throw Error('平台要求验证或限制访问 已保留断点 请在原榜单完成平台提示后继续');
       if (response.status === 401 || /login/i.test(new URL(response.url).pathname)) throw Error('平台要求重新登录 请在生意参谋完成登录');
       if (new URL(response.url).origin !== location.origin) throw Error('平台重定向了请求 请在生意参谋检查当前页面提示');
       const text = await response.text();
@@ -361,9 +369,18 @@
         if(/人机验证|安全验证|访问验证|滑块|验证码|操作过于频繁|异常请求|风控/.test(text))throw Error('平台要求验证 已停止 请在生意参谋处理后重试');
         throw Error(response.status===403?'平台拒绝访问（403） 未提供明确原因 请检查登录或更换日期重试':'平台未返回榜单数据 请在原页面查看提示后重试');
       }
+      if (requiresVerification(body))
+        throw Error('平台要求验证或限制访问 已保留断点 请在原榜单完成平台提示后继续');
       if (!response.ok || body.success === false || (body.code != null && !['0', '200'].includes(String(body.code)))) throw Error(explainedFailure(body)||'平台拒绝此次查询 未提供明确原因 请更换日期或稍后重试');
       const rows = c.rowsPath.reduce((o, k) => o?.[k], body);
-      if (!Array.isArray(rows) || rows.some(r => !rowOf(kindOf(url))(r))) throw Error(explainedFailure(body)||'平台未返回正常榜单 请先检查生意参谋是否出现人机验证 若无验证请重新识别榜单');
+      if (!Array.isArray(rows) || rows.some(r => !rowOf(kindOf(url))(r))) {
+        this.observations = [...this.observations.filter(o => o.path !== c.path), {
+          path:c.path, page, http_status:response.status, code:typeof body?.code === 'number' ? body.code : undefined,
+          keys:Object.keys(body ?? {}).slice(0, 12), shape:shape(body?.data),
+          expected_rows:Array.isArray(rows) ? rows.length : typeof rows
+        }].slice(-25);
+        throw Error(explainedFailure(body)||'平台未返回正常榜单 已保留断点 请在生意参谋检查同类目和日期的榜单');
+      }
       const total = totalOf(body, c.rowsPath);
       if(page===1&&dateRange)remember(url.href,body);
       let hasMore = null;

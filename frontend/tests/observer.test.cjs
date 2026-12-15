@@ -382,3 +382,21 @@ test("a malformed period does not block later shop periods and each response sup
   assert(results.every(p => p.entity_type === "shop"));
   assert.deepEqual(Array.from(results.find(p => p.params.dateType === "week").rows_path),["result","list"]);
 });
+
+test("a ranked item with a valid ID and no title does not stop the whole page", async () => {
+  const h = await capturedDay();
+  h.setReply({body:{code:0,data:{data:[
+    {itemId:{value:"12345678901234567890"},cateRankId:{value:132},item:{itemId:"12345678901234567890"}}
+  ],recordCount:300}}});
+  const result = await h.w.__sycmMarket.page(h.c.id,14,h.c.signature,"2025-01-15|2025-01-15");
+  assert.equal(result.total,300);
+  assert.equal(result.rows[0].cateRankId.value,132);
+  h.setReply({body:{code:0,data:{data:[{itemId:{value:"12345678901234567890"}}]}}});
+  await assert.rejects(()=>h.w.__sycmMarket.page(h.c.id,14,h.c.signature,"2025-01-15|2025-01-15"),/未返回正常榜单/);
+});
+
+test("challenge URL in a JSON response produces a verification stop", async () => {
+  const h = await capturedDay();
+  h.setReply({body:{code:0,data:{url:"https://sycm.taobao.com/_____tmd_____/punish"}}});
+  await assert.rejects(()=>h.w.__sycmMarket.page(h.c.id,14,h.c.signature,"2025-01-15|2025-01-15"),/平台要求验证/);
+});
