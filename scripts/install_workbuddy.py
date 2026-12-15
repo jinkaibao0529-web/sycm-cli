@@ -16,7 +16,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = "http://127.0.0.1:8765/api"
+PORT = int(os.environ.get("MARKET_MCP_PORT", "8765"))
+BASE = f"http://127.0.0.1:{PORT}/api"
 RELEASE = "https://github.com/jinkaibao0529-web/sycm-cli/releases/download/v0.4.2/MarketWorkbench-Windows-v0.4.2.zip"
 RELEASE_SHA256 = "8559152e15e847af797c87f6abe7b26ee4a37327c2a669a848ecf8a7e820f882"
 
@@ -41,11 +42,11 @@ def ensure_workbench():
         local_get("/health")
     except urllib.error.URLError as exc:
         if isinstance(exc, urllib.error.HTTPError):
-            raise RuntimeError("Port 8765 is occupied by another service.") from exc
+            raise RuntimeError("The selected port is occupied by another service.") from exc
     except ValueError as exc:
-        raise RuntimeError("Port 8765 is occupied by another service.") from exc
+        raise RuntimeError("The selected port is occupied by another service.") from exc
     else:
-        raise RuntimeError("Port 8765 is occupied by another service.")
+        raise RuntimeError("The selected port is occupied by another service.")
 
     install = Path(os.environ["LOCALAPPDATA"]) / "SycmMarket" / "workbench-v0.4.2"
     app = install / "市场商品榜"
@@ -72,13 +73,14 @@ def ensure_workbench():
     for file in (ROOT / "extension" / "unpacked").iterdir():
         if file.is_file():
             shutil.copy2(file, app / "extension" / "unpacked" / file.name)
-    subprocess.Popen([str(exe), "--no-browser"], cwd=app, creationflags=subprocess.CREATE_NO_WINDOW)
+    subprocess.Popen([str(exe), "--no-browser"], cwd=app, creationflags=subprocess.CREATE_NO_WINDOW,
+                     env={**os.environ, "MARKET_PORT": str(PORT)})
     for _ in range(25):
         if workbench_ready():
             print("Workbench started. Chrome extension folder:", app / "extension" / "unpacked")
             return
         time.sleep(1)
-    raise RuntimeError("MarketWorkbench did not become ready on port 8765.")
+    raise RuntimeError("MarketWorkbench did not become ready on the selected port.")
 
 
 def configuration(python):
@@ -86,7 +88,7 @@ def configuration(python):
         "type": "stdio",
         "command": str(python),
         "args": [str(ROOT / "market_web" / "mcp_server.py")],
-        "env": {"PYTHONUTF8": "1", "MARKET_MCP_PORT": "8765"},
+        "env": {"PYTHONUTF8": "1", "MARKET_MCP_PORT": str(PORT)},
     }
 
 

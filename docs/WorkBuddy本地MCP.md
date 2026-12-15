@@ -4,16 +4,13 @@
 
 ## Windows 一键安装
 
-让 WorkBuddy 在 CMD 中执行下面两行。已克隆仓库时，在原目录更新到 main，再运行第二行里的脚本即可。
+让 WorkBuddy 在 CMD 中执行。安装器会下载源码、独立的 Python 3.11 和依赖，并按实际路径合并 WorkBuddy 配置。
 
 ```cmd
-git clone https://github.com/jinkaibao0529-web/sycm-cli.git "%LOCALAPPDATA%/MarketWorkbenchMCP"
-call "%LOCALAPPDATA%/MarketWorkbenchMCP/scripts/install-workbuddy.cmd"
+curl.exe --fail --location "https://raw.githubusercontent.com/jinkaibao0529-web/sycm-cli/main/scripts/bootstrap-workbuddy.cmd" --output "%TEMP%/bootstrap-workbuddy.cmd" && call "%TEMP%/bootstrap-workbuddy.cmd"
 ```
 
-脚本根据所在目录生成绝对路径，自动安装 MCP 依赖、备份和合并 WorkBuddy 配置。若本机工作台未运行，脚本会下载已发布的 Windows 安装包，校验后解压并启动。缺少 Python 3.11 时优先用 Windows 的 winget 安装。克隆需要 Git，也可从 GitHub 下载 main 源码 ZIP，完整解压后双击 scripts/install-workbuddy.cmd。
-
-出现 list_accounts OK 表示脚本已通过本地 MCP 实际调用。随后完全退出并重开 WorkBuddy，确认连接器已启用。首次使用仍需要在 Chrome 加载取数桥并登录生意参谋。
+适用 64 位 Windows，需要系统提供 curl.exe 和 tar.exe，并能访问 GitHub 与 Python 依赖源。若工作台未运行，脚本会下载经 SHA-256 校验的 Windows 安装包并启动。看到 list_accounts OK 表示本地 MCP 调用成功，空账号列表表示尚无本机记录。接着彻底退出并重开 WorkBuddy，按其提示确认信任。真正识别账号前仍需在 Chrome 加载取数桥并登录生意参谋。脚本会显示扩展所在目录。
 
 以下是手动安装方式。
 
