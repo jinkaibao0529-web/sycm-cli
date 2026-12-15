@@ -2,6 +2,21 @@
 
 在同一台 Windows 电脑上启动市场观察和 Chrome 取数桥。连接器通过本机 127.0.0.1 调用工作台，Chrome 仍负责生意参谋登录和取数。连接器返回的明细会进入 WorkBuddy 对话。Excel 保存在本机。
 
+## Windows 一键安装
+
+让 WorkBuddy 在 CMD 中执行下面两行。已克隆仓库时，在原目录更新到 main，再运行第二行里的脚本即可。
+
+```cmd
+git clone https://github.com/jinkaibao0529-web/sycm-cli.git "%LOCALAPPDATA%/MarketWorkbenchMCP"
+call "%LOCALAPPDATA%/MarketWorkbenchMCP/scripts/install-workbuddy.cmd"
+```
+
+脚本根据所在目录生成绝对路径，自动安装 MCP 依赖、备份和合并 WorkBuddy 配置。若本机工作台未运行，脚本会下载已发布的 Windows 安装包，校验后解压并启动。缺少 Python 3.11 时优先用 Windows 的 winget 安装。克隆需要 Git，也可从 GitHub 下载 main 源码 ZIP，完整解压后双击 scripts/install-workbuddy.cmd。
+
+出现 list_accounts OK 表示脚本已通过本地 MCP 实际调用。随后完全退出并重开 WorkBuddy，确认连接器已启用。首次使用仍需要在 Chrome 加载取数桥并登录生意参谋。
+
+以下是手动安装方式。
+
 ## 1. 准备工作台
 
 1. 下载并完整解压 [Windows 工作台](https://github.com/jinkaibao0529-web/sycm-cli/releases/tag/v0.4.2)，双击 MarketWorkbench.exe。保持程序打开，确认浏览器可以访问 http://127.0.0.1:8765/ 。
