@@ -454,7 +454,7 @@ function App() {
                 <ArrowUpRight size={14} />
               </button>
               <div className="version">
-                基于 sycm-cli<span>v0.4.4</span>
+                基于 sycm-cli<span>v0.4.5</span>
               </div>
             </div>
           </aside>
@@ -557,7 +557,9 @@ function App() {
                             <span>
                               {connection.status === "idle"
                                 ? "使用你在 Chrome 中的登录状态 无需提供账号密码"
-                                : connection.message}
+                                : checking
+                                  ? "如果原榜单已显示列表 请保持标签页不刷新 可翻到未访问的一页 工作台会继续识别"
+                                  : connection.message}
                             </span>
                           </motion.div>
                         </AnimatePresence>

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
 
-function harness(uid = "", market = false, readyState = "loading") {
+function harness(uid = "A", market = false, readyState = "loading") {
   let nextReply = null;
   class XHR {
     open() {}
@@ -74,6 +74,20 @@ test("distinguishes late observer startup from an explicit platform denial", asy
   await new Promise(setImmediate);
   assert.match((await source.discoverPeriods("item")).source, /权限不足/);
   assert.equal(source.inspect().length, 0);
+});
+
+test("first recognition binds the account for subsequent page requests", async () => {
+  const { w } = harness("", true);
+  const source = w.__sycmMarket;
+  const url = "https://sycm.taobao.com/mc/mq/mkt/item/offline/rank.json?page=2&dateType=recent7&cateId=2";
+  await w.fetch(url);
+  await new Promise(setImmediate);
+  source.bindAccount("A", "scope-A");
+  assert.equal(source.inspect().length, 0);
+  assert.match((await source.discoverPeriods("item")).source, /原标签页不刷新/);
+  await w.fetch(url);
+  await new Promise(setImmediate);
+  assert.equal(source.inspect()[0].account_scope, "scope-A");
 });
 
 test("reset discards in-flight captures and allows fresh pagination", async () => {

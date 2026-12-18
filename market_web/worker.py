@@ -170,8 +170,20 @@ def main():
                     from tb.core.bridge import version_tuple
                     if version_tuple(conn.server.version_of(conn.browser_instance)) < version_tuple('1.2.3'):
                         raise RuntimeError('请先将取数桥更新到 1.2.3 再重置榜单识别')
-                data = conn.ask(op='reset' if reset else 'inspect', discover_entity=os.environ.get('MARKET_DISCOVER_ENTITY'),
-                                expected_workspace=os.environ.get('MARKET_EXPECTED_WORKSPACE'))
+                entity = os.environ.get('MARKET_DISCOVER_ENTITY')
+                workspace = os.environ.get('MARKET_EXPECTED_WORKSPACE')
+                data = conn.ask(op='reset' if reset else 'inspect', discover_entity=entity, expected_workspace=workspace)
+                # The first probe can bind the account before the page emits another ranking response.
+                if not reset and entity and data.get('period_issues', {}).get('awaiting_rank'):
+                    bound_account = conn.account_key
+                    deadline = time.monotonic() + 12
+                    while time.monotonic() < deadline:
+                        time.sleep(2)
+                        latest = conn.ask(op='inspect', account_id=bound_account)
+                        if any(profile.get('entity_type') == entity for profile in latest.get('profiles', [])):
+                            data = conn.ask(op='inspect', account_id=bound_account, discover_entity=entity,
+                                            expected_workspace=workspace)
+                            break
                 for _ in range(9):
                     if not any(p.get('category_loading') for p in data.get('profiles', [])):
                         break

@@ -10,6 +10,46 @@ from tb.core.bridge import BridgeServer, JobBox, _Handler
 from tb.platforms.sycm.platform import SYCM
 
 
+def test_probe_waits_for_newly_observed_ranking_without_a_second_click(monkeypatch):
+    from market_web import worker
+
+    messages = []
+    commands = []
+
+    class Connection:
+        account_key = 'original-account'
+        account_label = 'Original'
+        browser_instance = 'one'
+        server = type('Server', (), {'version_of': lambda self, instance: '1.2.3'})()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def ask(self, **command):
+            commands.append(command)
+            if len(commands) == 1:
+                return {'profiles': [], 'period_issues': {'awaiting_rank': True}}
+            return {'profiles': [{'entity_type': 'item'}]}
+
+    monkeypatch.setenv('MARKET_DISCOVER_ENTITY', 'item')
+    monkeypatch.delenv('MARKET_RESET', raising=False)
+    monkeypatch.setattr(worker.sys, 'argv', ['market-worker', 'probe'])
+    monkeypatch.setattr(worker, 'init', lambda: None)
+    monkeypatch.setattr(worker, 'emit', messages.append)
+    monkeypatch.setattr(worker, 'MarketConnection', Connection)
+    monkeypatch.setattr(worker.time, 'sleep', lambda _: None)
+    worker.main()
+
+    assert len(commands) == 3
+    assert commands[1]['account_id'] == commands[2]['account_id'] == 'original-account'
+    assert commands[2]['discover_entity'] == 'item'
+    assert messages[0]['ok'] is True
+    assert messages[0]['profiles'][0]['entity_type'] == 'item'
+
+
 def test_jobs_target_instances_and_discard_timeouts():
     box=JobBox()
     box.put({'id':'a','to':'one'})

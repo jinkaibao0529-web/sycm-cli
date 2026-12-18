@@ -10,13 +10,13 @@
 curl.exe --fail --location "https://raw.githubusercontent.com/jinkaibao0529-web/sycm-cli/main/scripts/bootstrap-workbuddy.cmd" --output "%TEMP%/bootstrap-workbuddy.cmd" && call "%TEMP%/bootstrap-workbuddy.cmd"
 ```
 
-适用 64 位 Windows，需要系统提供 curl.exe 和 tar.exe，并能访问 GitHub 与 Python 依赖源。若工作台未运行，脚本会下载经 SHA-256 校验的 Windows 安装包并启动。看到 list_accounts OK 表示本地 MCP 调用成功，空账号列表表示尚无本机记录。接着彻底退出并重开 WorkBuddy，按其提示确认信任。真正识别账号前仍需在 Chrome 加载取数桥并登录生意参谋。脚本会显示扩展所在目录。安装后在 Chrome 扩展页加载该目录并确认取数桥版本为 1.2.3。升级时先退出旧版工作台。如果 Chrome 仍指向旧目录，移除旧扩展后加载安装器显示的目录，再刷新生意参谋榜单。
+适用 64 位 Windows，需要系统提供 curl.exe 和 tar.exe，并能访问 GitHub 与 Python 依赖源。若工作台未运行，脚本会下载经 SHA-256 校验的 Windows 安装包并启动。看到 list_accounts OK 表示本地 MCP 调用成功，空账号列表表示尚无本机记录。接着彻底退出并重开 WorkBuddy，按其提示确认信任。真正识别账号前仍需在 Chrome 加载取数桥并登录生意参谋。脚本会显示扩展所在目录。安装后在 Chrome 扩展页加载该目录并确认取数桥版本为 1.2.4。升级时先退出旧版工作台。如果 Chrome 仍指向旧目录，移除旧扩展后加载安装器显示的目录，再刷新生意参谋榜单。
 
 以下是手动安装方式。
 
 ## 1. 准备工作台
 
-1. 下载并完整解压 [Windows 工作台](https://github.com/jinkaibao0529-web/sycm-cli/releases/tag/v0.4.4)，双击 MarketWorkbench.exe。保持程序打开，确认浏览器可以访问 http://127.0.0.1:8765/ 。
+1. 下载并完整解压 [Windows 工作台](https://github.com/jinkaibao0529-web/sycm-cli/releases/tag/v0.4.5)，双击 MarketWorkbench.exe。保持程序打开，确认浏览器可以访问 http://127.0.0.1:8765/ 。
 2. 在 Chrome 的扩展管理页启用开发者模式，从解压目录加载 extension/unpacked。登录生意参谋，打开「市场排行 → 商品」或「市场排行 → 店铺」，让榜单加载。首次没有来源时翻一页。
 3. 多账号按 Chrome 当前登录识别。换号前先等任务结束，在同一 Chrome 手动换号，再识别对应账号的榜单。
 

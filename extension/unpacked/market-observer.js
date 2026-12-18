@@ -2,7 +2,7 @@
 // Request URLs (including anti-CSRF parameters) stay in page memory, never local storage.
 (() => {
   const previous = window.__sycmMarket;
-  if (previous?.version === 25) return;
+  if (previous?.version === 26) return;
   const MAX_CAPTURES = 128;
   function accountUid() {
     const value=document.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith('unb='));
@@ -117,6 +117,11 @@
       const url = new URL(urlString, location.href);
       const entity = accepted(url) ? kindOf(url) : null;
       const found = entity ? findRows(body, [], 0, entity) : null;
+      if (found && !requestOwner) {
+        // Keep only a reason, never adopt a response whose login was unknown.
+        state.unboundRankings.add(entity);
+        return;
+      }
       if (url.origin === location.origin && /^\/(mc|market)\//.test(url.pathname)) {
         const issue = entity && !found ? (requiresVerification(body)
           ? '平台要求验证 请在生意参谋完成验证后重新识别'
@@ -171,7 +176,7 @@
     accountCatalog: previous?.version>=16 ? previous.accountCatalog : new Map(),
     ownerUid: previous?.version>=16 ? previous.ownerUid : accountUid(),
     accountCaptures: previous?.version>=16 ? previous.accountCaptures : [],
-    observations: [], version: 25, generation: 0,
+    observations: [], version: 26, generation: 0, unboundRankings: new Set(),
     startedDuringLoad: previous?.startedDuringLoad ?? (document.readyState === 'loading'),
     bindAccount(uid, scope) {
       if(this.ownerUid!==uid){this.accountCaptures=[];this.accountCatalog=new Map();this.observations=[];this.categoryRefresh=null;}
@@ -183,6 +188,7 @@
       this.accountCaptures = [];
       this.accountCatalog = new Map();
       this.observations = [];
+      this.unboundRankings.clear();
       this.categoryRefresh = null;
       this.categoryLoading = false;
     },
@@ -271,8 +277,9 @@
         if (this.accountCaptures.some(c => kindOf(new URL(c.url)) === entity)) return null;
         const issue = this.observations.slice().reverse().find(o => o.entity === entity)?.issue;
         if (issue) return { source: issue };
+        if (this.unboundRankings.has(entity)) return { source: '榜单先于账号识别加载 请保持原标签页不刷新 翻到未访问的一页后再识别', awaiting_rank: true };
         if (!this.startedDuringLoad) return { source: '取数桥在榜单打开后才开始监听 请刷新生意参谋榜单标签页后重新识别' };
-        return { source: '取数桥已连接 但未收到当前账号可识别的' + label + '请求 请检查生意参谋原页面是否正常显示榜单' };
+        return { source: '取数桥已连接 但未收到当前账号可识别的' + label + '请求 原榜单正常时请保持原标签页不刷新 翻到未访问的一页后再识别', awaiting_rank: true };
       }
       const owner = this.ownerUid;
       const scope = this.accountScope;
