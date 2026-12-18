@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
 
-function harness(uid = "", market = false) {
+function harness(uid = "", market = false, readyState = "loading") {
   let nextReply = null;
   class XHR {
     open() {}
@@ -34,7 +34,7 @@ function harness(uid = "", market = false) {
   };
   const context = vm.createContext({
     window: w,
-    document: { cookie: "_tb_token_=fresh-token" + (uid ? "; unb=" + uid : "") },
+    document: { readyState, cookie: "_tb_token_=fresh-token" + (uid ? "; unb=" + uid : "") },
     location: {
       href: "https://sycm.taobao.com/mc/mq",
       origin: "https://sycm.taobao.com",
@@ -63,6 +63,19 @@ function harness(uid = "", market = false) {
     },
   };
 }
+test("distinguishes late observer startup from an explicit platform denial", async () => {
+  const h = harness("A", true, "complete");
+  const source = h.w.__sycmMarket;
+  source.bindAccount("A", "scope-A");
+  assert.match((await source.discoverPeriods("item")).source, /才开始监听/);
+
+  h.setReply({ body: { success: false, message: "权限不足" } });
+  await h.w.fetch("https://sycm.taobao.com/mc/mq/mkt/item/offline/rank.json?page=2&dateType=recent7");
+  await new Promise(setImmediate);
+  assert.match((await source.discoverPeriods("item")).source, /权限不足/);
+  assert.equal(source.inspect().length, 0);
+});
+
 test("observes market requests only and never exposes tokens", async () => {
   const { w } = harness();
   await w.fetch("https://sycm.taobao.com/cc/item/view/top.json?page=1");
@@ -348,7 +361,7 @@ test("one discovery confirms six modes without reusing another account's results
   source.bindAccount("B", "scope-B");
   source.restore(saved);
   assert.equal(source.inspect().length, 0);
-  assert.match((await source.discoverPeriods("item")).source, /未识别到当前账号的商品榜/);
+  assert.match((await source.discoverPeriods("item")).source, /未收到当前账号可识别的商品榜/);
   assert.equal(h.requests.length, 6);
 });
 

@@ -2,7 +2,7 @@
 // Request URLs (including anti-CSRF parameters) stay in page memory, never local storage.
 (() => {
   const previous = window.__sycmMarket;
-  if (previous?.version === 23) return;
+  if (previous?.version === 24) return;
   const MAX_CAPTURES = 128;
   function accountUid() {
     const value=document.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith('unb='));
@@ -114,13 +114,16 @@
       if(requestOwner && current && requestOwner!==current)return;
       if(current && state.ownerUid!==current)state.bindAccount(current);
       const url = new URL(urlString, location.href);
+      const entity = accepted(url) ? kindOf(url) : null;
+      const found = entity ? findRows(body, [], 0, entity) : null;
       if (url.origin === location.origin && /^\/(mc|market)\//.test(url.pathname)) {
-        const summary = {shape:shape(body?.data),code:typeof body?.code === "number" ? body.code : undefined,path:url.pathname,type:typeof body?.data,keys:Object.keys(body||{}).slice(0,12),dataKeys:body?.data&&typeof body.data==='object'?Object.keys(body.data).slice(0,15):[]};
+        const issue = entity && !found ? (requiresVerification(body)
+          ? '平台要求验证 请在生意参谋完成验证后重新识别'
+          : explainedFailure(body) || '已收到榜单响应 但其中没有可识别的榜单行') : null;
+        const summary = {shape:shape(body?.data),code:typeof body?.code === "number" ? body.code : undefined,path:url.pathname,type:typeof body?.data,keys:Object.keys(body||{}).slice(0,12),dataKeys:body?.data&&typeof body.data==='object'?Object.keys(body.data).slice(0,15):[],entity,issue};
         state.observations = [...state.observations.filter(x=>x.path!==summary.path),summary].slice(-25);
       }
       if (url.origin === location.origin && /cate|category/i.test(url.pathname) && !blocked.test(url.pathname)) categoryRows(body);
-      if (!accepted(url)) return;
-      const found = findRows(body, [], 0, kindOf(url));
       if (!found) return;
       const sig = signature(url);
       const pageKey = pageNames.find(k => url.searchParams.has(k)) || null;
@@ -167,7 +170,8 @@
     accountCatalog: previous?.version>=16 ? previous.accountCatalog : new Map(),
     ownerUid: previous?.version>=16 ? previous.ownerUid : accountUid(),
     accountCaptures: previous?.version>=16 ? previous.accountCaptures : [],
-    observations: [], version: 23,
+    observations: [], version: 24,
+    startedDuringLoad: previous?.startedDuringLoad ?? (document.readyState === 'loading'),
     bindAccount(uid, scope) {
       if(this.ownerUid!==uid){this.accountCaptures=[];this.accountCatalog=new Map();this.observations=[];this.categoryRefresh=null;}
       this.ownerUid=uid; this.accountScope=scope;
@@ -242,7 +246,11 @@
       if (!this.ownerUid || !this.accountScope) return null;
       if (!latest) {
         const label = entity === 'shop' ? '店铺榜' : '商品榜';
-        return { source: '未识别到当前账号的' + label + ' 请先打开生意参谋对应榜单并翻一页' };
+        if (this.accountCaptures.some(c => kindOf(new URL(c.url)) === entity)) return null;
+        const issue = this.observations.slice().reverse().find(o => o.entity === entity)?.issue;
+        if (issue) return { source: issue };
+        if (!this.startedDuringLoad) return { source: '取数桥在榜单打开后才开始监听 请刷新生意参谋榜单标签页后重新识别' };
+        return { source: '取数桥已连接 但未收到当前账号可识别的' + label + '请求 请检查生意参谋原页面是否正常显示榜单' };
       }
       const owner = this.ownerUid;
       const scope = this.accountScope;

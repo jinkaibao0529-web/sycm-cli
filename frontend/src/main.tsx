@@ -442,7 +442,7 @@ function App() {
                 <ArrowUpRight size={14} />
               </button>
               <div className="version">
-                基于 sycm-cli<span>v0.4.2</span>
+                基于 sycm-cli<span>v0.4.3</span>
               </div>
             </div>
           </aside>

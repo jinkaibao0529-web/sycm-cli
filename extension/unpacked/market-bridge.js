@@ -22,7 +22,9 @@ async function handleMarket(job) {
     const categories=new Map(savedCategories.filter(c=>c.account_scope===accountId&&c.schema_version===2&&/^[1-9][0-9]{0,23}$/.test(c.id)).map(c=>[c.id,c]));
     const results = [];
     const diagnostics = [];
-    for (const tab of tabs) {
+    const isRanking = tab => tab.url && new URL(tab.url).pathname === '/mc/free/market_rank';
+    const rankedTabs = [...tabs].sort((a, b) => Number(!!isRanking(b)) - Number(!!isRanking(a)) || Number(!!b.active) - Number(!!a.active));
+    for (const tab of rankedTabs) {
       if (tab.url?.endsWith('/robots.txt')) continue;
       await chrome.scripting.executeScript({target:{tabId:tab.id},world:'MAIN',files:['market-observer.js']});
       const [result] = await chrome.scripting.executeScript({
@@ -50,14 +52,18 @@ async function handleMarket(job) {
         return { id: job.id, market: result.result, who, ...(who.uid !== after.uid ? { whoAfter: after } : {}) };
       }
       if (result?.result?.profiles) results.push(...result.result.profiles.filter(p => p.account_scope === accountId));
-      if (result?.result?.issues) {
-        discovered = true;
-        periodIssues = result.result.issues;
+      const issues = result?.result?.issues;
+      if (issues && !discovered) {
+        if (!periodIssues.source || !issues.source) periodIssues = issues;
+        discovered = !issues.source;
       }
       for(const c of result?.result?.categories||[]) if(c.account_scope===accountId)categories.set(c.id,c);
       if (result?.result?.diagnostic) diagnostics.push(result.result.diagnostic);
     }
     if (job.market.op === 'page') throw Error('未找到原市场榜单页面 请保持标签页打开并重新识别');
+    if (discoveryEntity && !rankedTabs.some(isRanking) && !results.some(p => p.entity_type === discoveryEntity)) {
+      periodIssues = {source:'已识别登录账号 但当前 Chrome 个人资料没有打开市场排行标签页'};
+    }
     const after = await loginNow();
     if(who.uid===after.uid){
       // Only metadata from inspect is persisted. No body, request URL or token value.
