@@ -76,6 +76,32 @@ test("distinguishes late observer startup from an explicit platform denial", asy
   assert.equal(source.inspect().length, 0);
 });
 
+test("reset discards in-flight captures and allows fresh pagination", async () => {
+  const { w } = harness("A", true);
+  const source = w.__sycmMarket;
+  source.bindAccount("A", "scope-A");
+  const url = "https://sycm.taobao.com/mc/mq/mkt/item/offline/rank.json?page=2&dateType=recent7&cateId=2";
+  await w.fetch(url);
+  await new Promise(setImmediate);
+  const original = source.inspect()[0];
+  source.resetAccount("B");
+  assert.equal(source.inspect().length, 1);
+  const pending = w.fetch(url);
+  source.resetAccount("A");
+  await pending;
+  await new Promise(setImmediate);
+  assert.equal(source.inspect().length, 0);
+  const checkpoint = source.restoreCheckpoint(original);
+  assert.equal((await source.page(checkpoint.id, 3, original.signature, null, null, checkpoint)).rows.length, 1);
+  assert.equal(source.inspect().length, 0);
+  await w.fetch(url);
+  await new Promise(setImmediate);
+  const fresh = source.inspect()[0];
+  assert.notEqual(fresh.id, original.id);
+  assert.equal(fresh.signature, original.signature);
+  assert.equal((await source.page(fresh.id, 2, original.signature)).rows.length, 1);
+});
+
 test("observes market requests only and never exposes tokens", async () => {
   const { w } = harness();
   await w.fetch("https://sycm.taobao.com/cc/item/view/top.json?page=1");

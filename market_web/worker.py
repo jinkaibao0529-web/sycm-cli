@@ -98,7 +98,10 @@ def collect(task_id, resume=False):
                     raise RuntimeError('已达到配置的请求上限 已停止并保留完成部分')
                 update_task(task_id, message=f'正在读取第 {page} 页')
                 data = conn.ask(op='page', capture_id=profile['id'], page=page, signature=profile['signature'],
-                                date_range=date_range, category_id=profile.get('request_category_id'), account_id=profile_account)
+                                date_range=date_range, category_id=profile.get('request_category_id'), account_id=profile_account,
+                                **({'checkpoint_source': {key: profile[key] for key in (
+                                    'id', 'signature', 'path', 'params', 'rows_path', 'page_key', 'page_base',
+                                    'token_names', 'source_page', 'captured_at') if key in profile}} if resume else {}))
                 with connect() as c:
                     expected = c.execute('SELECT account_key FROM tasks WHERE id=?', (task_id,)).fetchone()[0]
                 if profile_account != conn.account_key or (expected and expected != conn.account_key):
@@ -162,7 +165,12 @@ def main():
     if sys.argv[1] == 'probe':
         try:
             with MarketConnection() as conn:
-                data = conn.ask(op='inspect', discover_entity=os.environ.get('MARKET_DISCOVER_ENTITY'),
+                reset = os.environ.get('MARKET_RESET') == '1'
+                if reset:
+                    from tb.core.bridge import version_tuple
+                    if version_tuple(conn.server.version_of(conn.browser_instance)) < version_tuple('1.2.3'):
+                        raise RuntimeError('请先将取数桥更新到 1.2.3 再重置榜单识别')
+                data = conn.ask(op='reset' if reset else 'inspect', discover_entity=os.environ.get('MARKET_DISCOVER_ENTITY'),
                                 expected_workspace=os.environ.get('MARKET_EXPECTED_WORKSPACE'))
                 for _ in range(9):
                     if not any(p.get('category_loading') for p in data.get('profiles', [])):

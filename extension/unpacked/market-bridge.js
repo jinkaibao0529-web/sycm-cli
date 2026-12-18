@@ -1,6 +1,6 @@
 // Browser-side commands for the local market workbench. No arbitrary JS or URL input.
 async function handleMarket(job) {
-  if (!['inspect', 'page'].includes(job.market?.op) || job.launch !== 'https://sycm.taobao.com/robots.txt') {
+  if (!['inspect', 'page', 'reset'].includes(job.market?.op) || job.launch !== 'https://sycm.taobao.com/robots.txt') {
     return { id: job.id, error: '市场榜单操作无效' };
   }
   const who = await loginNow();
@@ -16,8 +16,23 @@ async function handleMarket(job) {
     let periodIssues = {};
     const tabs = await chrome.tabs.query({ url: 'https://sycm.taobao.com/*' });
     const cacheKey='market_profiles_v4:'+who.uid;
-    const saved=(await chrome.storage.local.get(cacheKey))[cacheKey]||[];
     const categoryKey='market_categories_v4:'+who.uid;
+    if (job.market.op === 'reset') {
+      if (job.market.expected_workspace !== workspaceId) throw Error('Chrome 当前账号已变化 请重新识别账号后重置');
+      for (const tab of tabs) {
+        if (tab.url?.endsWith('/robots.txt')) continue;
+        const target = {tabId:tab.id};
+        await chrome.scripting.executeScript({target,world:'MAIN',files:['market-observer.js']});
+        await chrome.scripting.executeScript({target,world:'MAIN',args:[String(who.uid)],
+          func: uid => window.__sycmMarket?.resetAccount?.(uid)});
+      }
+      await chrome.storage.local.remove([cacheKey, categoryKey]);
+      const after = await loginNow();
+      return {id: job.id, who, ...(who.uid !== after.uid ? {whoAfter:after} : {}), market: {
+        profiles: [], categories: [], message: '已重置当前账号的榜单识别 请刷新生意参谋榜单并翻一页 再点击识别榜单'
+      }};
+    }
+    const saved=(await chrome.storage.local.get(cacheKey))[cacheKey]||[];
     const savedCategories=(await chrome.storage.local.get(categoryKey))[categoryKey]||[];
     const categories=new Map(savedCategories.filter(c=>c.account_scope===accountId&&c.schema_version===2&&/^[1-9][0-9]{0,23}$/.test(c.id)).map(c=>[c.id,c]));
     const results = [];
@@ -41,8 +56,15 @@ async function handleMarket(job) {
             const issues = discoverEntity ? await source.discoverPeriods?.(discoverEntity) : null;
             return { profiles: source.inspect(), categories:source.categoryOptions?.()||[], diagnostic:diag, issues };
           }
-          if (!source.accountCaptures.some(c => c.id === command.capture_id)) return null;
-          try { return await source.page(command.capture_id, command.page, command.signature,command.date_range,command.category_id); }
+          let capture = source.accountCaptures.find(c => c.id === command.capture_id && c.signature === command.signature)
+            || source.accountCaptures.find(c => c.signature === command.signature);
+          const checkpoint = command.checkpoint_source;
+          if (!capture && location.pathname === '/mc/free/market_rank' && command.account_id === accountScope &&
+              checkpoint?.id === command.capture_id && checkpoint.signature === command.signature) {
+            capture = source.restoreCheckpoint(checkpoint);
+          }
+          if (!capture) return null;
+          try { return await source.page(capture.id, command.page, command.signature,command.date_range,command.category_id, capture); }
           catch (error) { return { error: error.message }; }
         },
       });

@@ -243,6 +243,18 @@ function App() {
       setBusy(false);
     }
   }
+  async function resetRankings() {
+    if (!connection.account_id) return;
+    setBusy(true);
+    try {
+      setConnection(await api<Connection>("/connection/check", "POST", { reset: true, account_id: connection.account_id }));
+      setCategoryId("");
+    } catch (e) {
+      notify((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function start() {
     if (!profile || !periodChoice) return;
     setBusy(true);
@@ -442,7 +454,7 @@ function App() {
                 <ArrowUpRight size={14} />
               </button>
               <div className="version">
-                基于 sycm-cli<span>v0.4.3</span>
+                基于 sycm-cli<span>v0.4.4</span>
               </div>
             </div>
           </aside>
@@ -570,6 +582,11 @@ function App() {
                         />
                         {checking ? "识别中" : "识别榜单"}
                       </Button>
+                      {connected && connection.account_id && (!accountChoice || accountChoice === connection.account_id) && (
+                        <Button variant="outline" size="sm" onClick={resetRankings} disabled={checking || busy || !!running}>
+                          重置榜单识别
+                        </Button>
+                      )}
                     </motion.section>
                     <AnimatePresence initial={false}>
                       {!!connection.browsers?.length && (

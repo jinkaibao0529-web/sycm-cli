@@ -45,6 +45,7 @@ class BrowserInput(BaseModel):
     account_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     model_config = ConfigDict(extra='forbid')
     browser_instance: str | None = Field(default=None, pattern=r'^[a-zA-Z0-9_-]{0,64}$')
+    reset: bool = False
 
 
 class Coordinator:
@@ -60,22 +61,29 @@ class Coordinator:
     def is_active(self):
         return self.process is not None and self.process.poll() is None
 
-    def launch_probe(self, browser_instance=None, account_id=None, discover_entity=None):
+    def launch_probe(self, browser_instance=None, account_id=None, discover_entity=None, reset=False):
         with self.lock:
             if self.is_active() or self.probing:
                 raise HTTPException(409, '正在读取浏览器 请等待当前操作完成')
+            if reset:
+                if not account_id or not self.connection.get('ok') or account_id != self.connection.get('account_id'):
+                    raise HTTPException(409, '请先识别并确认当前 Chrome 登录账号')
+                browser_instance = self.connection.get('browser_instance')
+                if not browser_instance:
+                    raise HTTPException(409, '请先连接要重置的浏览器')
             self.probing = True
             self.profiles = {}
             self.sources = {}
             self.categories = {}
             self.connection = {'ok': False, 'status': 'checking', 'message': '正在等待浏览器取数桥', 'profiles': []}
         from .browsers import remembered
-        threading.Thread(target=self._probe, args=(remembered() if browser_instance is None else browser_instance,account_id,discover_entity), daemon=True).start()
+        threading.Thread(target=self._probe, args=(remembered() if browser_instance is None else browser_instance, account_id, discover_entity, reset), daemon=True).start()
 
-    def _probe(self, browser_instance='', account_id=None, discover_entity=None):
+    def _probe(self, browser_instance='', account_id=None, discover_entity=None, reset=False):
         try:
             result = subprocess.run(worker_command('probe'), cwd=PROJECT, env={**os.environ, 'PYTHONUTF8': '1', 'MARKET_BROWSER_INSTANCE': browser_instance,
-                                         'MARKET_DISCOVER_ENTITY': discover_entity or '', 'MARKET_EXPECTED_WORKSPACE': account_id or ''},
+                                         'MARKET_DISCOVER_ENTITY': discover_entity or '', 'MARKET_EXPECTED_WORKSPACE': account_id or '',
+                                         'MARKET_RESET': '1' if reset else ''},
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', timeout=105,
                                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             lines = [s for s in result.stdout.splitlines() if s.startswith('{')]
@@ -86,7 +94,7 @@ class Coordinator:
             if data.get('ok') and data.get('account_id'):
                 from .data import register_account
                 register_account(data['account_id'],data.get('account_label'),data.get('browser_instance'))
-            if account_id and data.get('account_id') != account_id:
+            if account_id and data.get('ok') and data.get('account_id') != account_id:
                 data = {**data, 'ok':False, 'profiles':[], 'categories':[], 'selected_account_id':account_id,
                         'message':'Chrome当前登录账号与所选账号不同 请先在Chrome手动登录该账号 刷新商品页后重新识别'}
             with self.lock:
@@ -224,7 +232,7 @@ def create_app():
 
     @app.get('/api/session')
     def session():
-        return {'token': csrf, 'version': '0.4.3', 'local_only': True}
+        return {'token': csrf, 'version': '0.4.4', 'local_only': True}
 
     @app.get('/api/health')
     def health():
@@ -250,12 +258,13 @@ def create_app():
 
     @app.post('/api/connection/check', status_code=202)
     def check(selection: BrowserInput | None = None):
-        coordinator.launch_probe(selection.browser_instance if selection else None, selection.account_id if selection else None, selection.discover_entity if selection else None)
+        selection = selection or BrowserInput()
+        coordinator.launch_probe(selection.browser_instance, selection.account_id, selection.discover_entity, reset=selection.reset)
         return coordinator.connection
 
     @app.get('/api/setup')
     def setup():
-        return {'extension_path': str(EXTENSION), 'extension_version': '1.2.2',
+        return {'extension_path': str(EXTENSION), 'extension_version': '1.2.3',
                 'platform_url': 'https://sycm.taobao.com/', 'steps': [
                     '在 Chrome 扩展程序页开启开发者模式', '加载本工具附带的 extension/unpacked 文件夹',
                     '登录生意参谋 打开市场排行的商品页', '刷新页面并翻页一次 然后点击识别榜单']}
