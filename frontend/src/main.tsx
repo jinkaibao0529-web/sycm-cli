@@ -107,10 +107,12 @@ function App() {
   const [connection, setConnection] = useState<Connection>(initialConnection);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [historyPreviewId, setHistoryPreviewId] = useState<string | null>(null);
   const [profileId, setProfileId] = useState("");
   const [periodChoice, setPeriodChoice] = useState<PeriodChoice | null>(null);
-  const [items, setItems] = useState<Item[]>([]);
-  const [itemTotal, setItemTotal] = useState(0);
+  const [loadedItems, setItems] = useState<Item[]>([]);
+  const [itemsTaskId, setItemsTaskId] = useState<string | null>(null);
+  const [loadedItemTotal, setItemTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -133,10 +135,17 @@ function App() {
   useEffect(() => {
     if (!workspaceAccount || workspaceAccount === lastWorkspaceAccount.current) return;
     lastWorkspaceAccount.current = workspaceAccount;
-    setCategoryId(""); setProfileId(""); setPeriodChoice(null); setSelectedId(null); setQuery(""); setPage(1);
+    setCategoryId(""); setProfileId(""); setPeriodChoice(null); setSelectedId(null); setHistoryPreviewId(null); setQuery(""); setPage(1);
     if(workspaceAccount)setHistoryAccount(workspaceAccount);
   }, [workspaceAccount]);
-  const selected = tasks.find((t) => t.id === selectedId) || null;
+  const rankTasks = tasks.filter(t => entityOf(t.profile) === entity && (!workspaceAccount || t.profile.account_id === workspaceAccount));
+  const selected = connection.status === "checking" ? null :
+    (historyPreviewId ? tasks.find(t => t.id === historyPreviewId) : undefined) ??
+    rankTasks.find(t => t.id === selectedId) ?? rankTasks[0] ?? null;
+  const previewId = selected?.id ?? null;
+  const items = previewId && itemsTaskId === previewId ? loadedItems : [];
+  const itemTotal = previewId && itemsTaskId === previewId ? loadedItemTotal : 0;
+  const canResumeHere = (task: Task) => !connection.account_id || task.profile.account_id === connection.account_id;
   const running = tasks.find((t) => activeTask(t));
   const sources = connection.profiles.filter(p => entityOf(p) === entity);
   const profile = sources.find((p) => p.id === profileId) || sources[0];
@@ -167,8 +176,7 @@ function App() {
         ? previous
         : c.profiles[0]?.id || "",
     );
-    setSelectedId((previous) => previous || t.tasks.find(t => entityOf(t.profile) === entity && (!(c.selected_account_id || c.account_id) || t.profile.account_id === (c.selected_account_id || c.account_id)))?.id || null);
-  }, [entity, historyAccount]);
+  }, [historyAccount]);
   useEffect(() => {
     let mounted = true;
     initSession()
@@ -199,21 +207,23 @@ function App() {
     return () => clearTimeout(timer);
   }, [toast]);
   useEffect(() => {
-    if (!selectedId) {
+    if (!previewId) {
       setItems([]);
       setItemTotal(0);
+      setItemsTaskId(null);
       return;
     }
     const controller = new AbortController();
     const timer = setTimeout(
       () => {
         api<{ items: Item[]; total: number }>(
-          `/tasks/${selectedId}/items?page=${page}&q=${encodeURIComponent(query)}`,
+          `/tasks/${previewId}/items?page=${page}&q=${encodeURIComponent(query)}`,
         )
           .then((data) => {
             if (!controller.signal.aborted) {
               setItems(data.items);
               setItemTotal(data.total);
+              setItemsTaskId(previewId);
             }
           })
           .catch((e) => {
@@ -226,9 +236,10 @@ function App() {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [selectedId, page, query, selected?.count, selected?.status]);
+  }, [previewId, page, query, selected?.count, selected?.status]);
 
   async function checkConnection(expectedAccount = accountChoice) {
+    setHistoryPreviewId(null);
     setBusy(true);
     try {
       setConnection(await api<Connection>("/connection/check", "POST", {discover_entity: entity, ...(expectedAccount ? {account_id:expectedAccount} : {})}));
@@ -271,6 +282,7 @@ function App() {
       });
       setTasks((p) => [task, ...p]);
       setSelectedId(task.id);
+      setHistoryPreviewId(null);
       setPage(1);
       setQuery("");
       notify("已开始采集 请保持市场榜单标签页打开");
@@ -301,6 +313,10 @@ function App() {
   }, [jumpToTask]);
 
   async function resumeTask(task: Task) {
+    if (!canResumeHere(task)) {
+      notify("请在 Chrome 登录原采集账号并重新识别后续采", true);
+      return;
+    }
     openTask(task, true);
     setBusy(true);
     try {
@@ -317,6 +333,7 @@ function App() {
     if (jump) setJumpToTask(task.id);
     setEntity(entityOf(task.profile));
     setSelectedId(task.id);
+    setHistoryPreviewId(task.id);
     setPage(1);
     setQuery("");
     setView("rank");
@@ -419,6 +436,7 @@ function App() {
               href="#"
               onClick={(e) => {
                 e.preventDefault();
+                setHistoryPreviewId(null);
                 setView("rank");
               }}
             >
@@ -439,7 +457,10 @@ function App() {
               ).map((n) => (
                 <button
                   key={n.id}
-                  onClick={() => setView(n.id)}
+                  onClick={() => {
+                    if (n.id === "rank") setHistoryPreviewId(null);
+                    setView(n.id);
+                  }}
                   className={`nav-item ${view === n.id ? "selected" : ""}`}
                   aria-label={n.label}
                   aria-current={view === n.id ? "page" : undefined}
@@ -471,7 +492,7 @@ function App() {
                 <ArrowUpRight size={14} />
               </button>
               <div className="version">
-                基于 sycm-cli<span>v0.4.7</span>
+                基于 sycm-cli<span>v0.4.8</span>
               </div>
             </div>
           </aside>
@@ -566,7 +587,9 @@ function App() {
                               {checking
                                 ? "正在连接浏览器"
                                 : connection.status === "ready"
-                                  ? "市场榜单已就绪"
+                                  ? profile
+                                    ? "市场榜单已就绪"
+                                    : entity === "shop" ? "尚未识别店铺榜" : "尚未识别商品榜"
                                   : connected
                                     ? "浏览器已连接"
                                     : "连接生意参谋 开始读取榜单"}
@@ -576,7 +599,9 @@ function App() {
                                 ? "使用你在 Chrome 中的登录状态 无需提供账号密码"
                                 : checking
                                   ? "如果原榜单已显示列表 请保持标签页不刷新 可翻到未访问的一页 工作台会继续识别"
-                                  : connection.message}
+                                  : connected && !profile && (connection.status === "ready" || !connection.message?.trim())
+                                    ? `当前账号尚未识别${entity === "shop" ? "店铺榜" : "商品榜"} 请在生意参谋打开对应榜单并识别`
+                                    : connection.message}
                             </span>
                           </motion.div>
                         </AnimatePresence>
@@ -648,7 +673,7 @@ function App() {
                       <div className="entity-tabs" role="group" aria-label="榜单类型">
                         {(["item", "shop"] as const).map(kind => (
                           <Button key={kind} variant={entity === kind ? "default" : "ghost"} aria-pressed={entity === kind}
-                            onClick={() => { setEntity(kind); setProfileId(""); setCategoryId(""); setSelectedId(tasks.find(t => entityOf(t.profile) === kind)?.id || null); setPage(1); setQuery(""); }}>
+                            onClick={() => { setEntity(kind); setProfileId(""); setCategoryId(""); setHistoryPreviewId(null); setSelectedId(null); setPage(1); setQuery(""); }}>
                             {kind === "shop" ? "店铺榜" : "商品榜"}
                           </Button>
                         ))}
@@ -660,7 +685,15 @@ function App() {
                           <option value="">识别 Chrome 当前登录账号</option>
                           {accounts.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
                         </select><ChevronDown size={14}/></div>
-                        <small>当前已识别 {connection.account_label || "尚未识别"} 换店铺时先在 Chrome 手动登录并刷新榜单 再识别账号</small>
+                        {running ? (
+                          <small role="status">
+                            {entityOf(running.profile) === "shop" ? "店铺榜" : "商品榜"} · {categoryLabel(running.profile)} · {dateLabel(running.profile)} · {statusLabel[running.status]}
+                            {" · 任务结束后可切换账号"}{" "}
+                            <button type="button" className="text-button" onClick={() => openTask(running, true)}>查看当前任务</button>
+                          </small>
+                        ) : (
+                          <small>当前已识别 {connection.account_label || "尚未识别"}{checking ? " · 识别结束后可选择账号" : " · 换店铺时先在 Chrome 登录目标账号 再识别榜单"}</small>
+                        )}
                       </motion.div>
                       <PeriodPicker
                         profile={profile}
@@ -863,7 +896,7 @@ function App() {
                               {niceTime(selected.updated_at)}
                             </span>
                           )}
-                          {selected.can_resume && (
+                          {selected.can_resume && canResumeHere(selected) && (
                             <div className="resume-actions">
                               <a href={selected.profile.source_page?.startsWith("https://sycm.taobao.com/") ? selected.profile.source_page : "https://sycm.taobao.com/"} target="_blank" rel="noopener noreferrer">
                                 <ExternalLink size={14} />打开原榜单验证
@@ -873,6 +906,9 @@ function App() {
                                 <Play size={14} />从第 {selected.pages + 1} 页继续
                               </Button>
                             </div>
+                          )}
+                          {selected.can_resume && !canResumeHere(selected) && (
+                            <p className="resume-actions">此断点属于原采集账号。切回原账号并重新识别后可继续。</p>
                           )}
                           {activeTask(selected) && (
                             <div className="task-progress">
@@ -1212,7 +1248,7 @@ function App() {
                               {task.can_resume ? "查看断点" : "预览"}
                               <ArrowRight size={14} />
                             </Button>
-                            {task.can_resume && (
+                            {task.can_resume && canResumeHere(task) && (
                               <Button className="history-resume" size="sm" disabled={busy || checking || !!running}
                                 onClick={() => resumeTask(task)}>
                                 <Play size={14} />从第 {task.pages + 1} 页继续

@@ -329,3 +329,20 @@ def test_legacy_resume_endpoint_uses_original_browser_and_task(client, monkeypat
     assert response.json()['id'] == task_id and response.json()['pages'] == 20
     assert launches[0][0][-3:] == ['collect', task_id, '--resume']
     assert launches[0][1]['MARKET_BROWSER_INSTANCE'] == 'old-browser'
+
+
+def test_resume_with_other_connected_account_preserves_checkpoint(client, monkeypatch):
+    task_id = seed('failed')
+    with connect() as db:
+        profile = json.loads(db.execute('SELECT profile FROM tasks WHERE id=?', (task_id,)).fetchone()[0])
+        profile.update(browser_instance='old-browser', page_key='page')
+        db.execute('UPDATE tasks SET profile=?,pages=6 WHERE id=?', (json.dumps(profile), task_id))
+    coordinator = client.app.state.coordinator
+    coordinator.connection = {'ok': True, 'account_id': 'different-account'}
+    monkeypatch.setattr(coordinator, '_start_worker', lambda *args, **kwargs: pytest.fail('wrong account started'))
+    headers = {'X-Market-Token': client.get('/api/session').json()['token']}
+    before = get_task(task_id)
+    response = client.post(f'/api/tasks/{task_id}/resume', headers=headers)
+    assert response.status_code == 409
+    assert '账号不同' in response.json()['detail']
+    assert get_task(task_id) == before

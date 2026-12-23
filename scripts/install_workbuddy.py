@@ -19,8 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PORT = int(os.environ.get("MARKET_MCP_PORT", "8765"))
 BASE = f"http://127.0.0.1:{PORT}/api"
 BRIDGE_VERSION = "1.2.5"
-RELEASE = "https://github.com/jinkaibao0529-web/sycm-cli/releases/download/v0.4.7/MarketWorkbench-Windows-v0.4.7.zip"
-RELEASE_SHA256 = "5e50a50231945adc15f3f13a700bc74f226cd807a7fc30b53cfa35cd57ec6167"
+RELEASE = "https://github.com/jinkaibao0529-web/sycm-cli/releases/download/v0.4.8/MarketWorkbench-Windows-v0.4.8.zip"
+RELEASE_SHA256 = "84ca4dad6268df29d3ad2c8ac64f40516b6be7b98c4a339bfa35bcb6af2e7b9e"
 
 
 def local_get(path):
@@ -39,7 +39,7 @@ def workbench_ready():
 def ensure_workbench():
     if workbench_ready():
         setup = local_get("/setup")
-        if setup.get("extension_version") != BRIDGE_VERSION:
+        if setup.get("extension_version") != BRIDGE_VERSION or local_get("/session").get("version") != "0.4.8":
             raise RuntimeError("An older MarketWorkbench is running. Close its window and run this installer again.")
         print("Chrome extension folder:", setup["extension_path"], flush=True)
         return
@@ -53,7 +53,7 @@ def ensure_workbench():
     else:
         raise RuntimeError("The selected port is occupied by another service.")
 
-    install = Path(os.environ["LOCALAPPDATA"]) / "SycmMarket" / "workbench-v0.4.7"
+    install = Path(os.environ["LOCALAPPDATA"]) / "SycmMarket" / "workbench-v0.4.8"
     app = install / "市场商品榜"
     exe = app / "MarketWorkbench.exe"
     if not exe.is_file():

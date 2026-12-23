@@ -1,5 +1,35 @@
 import { test, expect } from "@playwright/test";
 
+test("switching away from a checkpoint hides the old account preview", async ({ page }) => {
+  const oldTask = {
+    id: "c".repeat(32), status: "failed", can_resume: true, pages: 6, count: 60,
+    profile: { entity_type: "shop", account_id: "old", account_label: "旧店铺", category_label: "茶", params: {} },
+    created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", message: "已保留断点", missing: [],
+  };
+  let account = "old";
+  await page.route("**/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/connection/check") account = "new";
+    let data: unknown = {};
+    if (path === "/api/session") data = { token: "test" };
+    if (path === "/api/tasks") data = { tasks: [oldTask] };
+    if (path.endsWith("/items")) data = { items: [{ shop_name: "旧榜单店铺" }], total: 60 };
+    if (path.startsWith("/api/connection")) data = { ok: true, status: "connected", account_id: account, profiles: [] };
+    await route.fulfill({ json: data });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "店铺榜", exact: true }).click();
+  await expect(page.getByRole("button", { name: "从第 7 页继续" })).toBeVisible();
+  await expect(page.getByText("旧榜单店铺", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "识别榜单", exact: true }).click();
+  await expect(page.getByRole("button", { name: "从第 7 页继续" })).toHaveCount(0);
+  await expect(page.getByText("旧榜单店铺", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "采集记录" }).click();
+  await page.getByRole("combobox", { name: "记录所属账号" }).selectOption("*");
+  await expect(page.getByText(/旧店铺 · 店铺榜/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "从第 7 页继续" })).toHaveCount(0);
+});
+
 test("keeps the chosen category when switching an advanced ranking source", async ({ page }) => {
   const profiles = ["黄茶", "茶礼品"].map((category, index) => ({
     id: `source-${index}`, entity_type: "shop", category_label: category,

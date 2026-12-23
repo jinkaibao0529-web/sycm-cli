@@ -4,7 +4,7 @@
 
 提供独立本地网站、浏览器连接引导、真实市场商品榜识别、全部可访问页采集、取消、预览搜索、任务记录和 Excel 导出。日常使用不需要 Agent 或模型 API。
 
-使用方法见 [本地工具说明](docs/本地工具使用说明.md) 。[飞书新手手册](https://waiunuasu7d.feishu.cn/docx/S2kXdj1pxodFUyxQISEcgje7nWb)本次在线更新待恢复授权，v0.4.7 请优先使用本地说明。[下载 Windows v0.4.7](https://github.com/jinkaibao0529-web/sycm-cli/releases/download/v0.4.7/MarketWorkbench-Windows-v0.4.7.zip)，完整解压后双击 `MarketWorkbench.exe`；发布包内 `使用说明.html` 可直接打开阅读。开发启动 `python run_market.py`。新增市场榜功能通过 1.2.5 扩展读取用户实际市场页面中的只读请求；筛选条件在生意参谋设置后同步。真实数据、Cookie、运行数据库和 HAR 不进入仓库。
+使用方法见 [本地工具说明](docs/本地工具使用说明.md) 。[飞书新手手册](https://waiunuasu7d.feishu.cn/docx/S2kXdj1pxodFUyxQISEcgje7nWb)本次在线更新待恢复授权，v0.4.8 请优先使用本地说明。[下载 Windows v0.4.8](https://github.com/jinkaibao0529-web/sycm-cli/releases/download/v0.4.8/MarketWorkbench-Windows-v0.4.8.zip)，完整解压后双击 `MarketWorkbench.exe`；发布包内 `使用说明.html` 可直接打开阅读。开发启动 `python run_market.py`。新增市场榜功能通过 1.2.5 扩展读取用户实际市场页面中的只读请求；筛选条件在生意参谋设置后同步。真实数据、Cookie、运行数据库和 HAR 不进入仓库。
 
 支持市场排行的店铺榜，支持按已识别的独立时间入口选择历史日期、类目选择、预览和Excel导出。店铺链接可直接点击，Excel链接为原生超链接；店铺ID、卖家ID分别保留，平台缺失字段留空。类目来自账号实际返回的类目资料，不猜测接口或权限。商品与店铺模板、预览和任务范围分别保存。
 

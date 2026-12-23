@@ -161,6 +161,9 @@ class Coordinator:
             if not task['can_resume']:
                 raise HTTPException(409, '此任务没有可用断点')
             profile = task['profile']
+            if (self.connection.get('ok') and self.connection.get('account_id')
+                    and self.connection['account_id'] != profile.get('account_id')):
+                raise HTTPException(409, '当前账号与断点所属账号不同 请在 Chrome 切回原账号并重新识别后续采')
             from .periods import china_today, mode_of
             if mode_of(profile) == 'realtime' and profile['params']['dateRange'].split('|')[-1] != china_today().isoformat():
                 raise HTTPException(409, '实时任务已跨日 原日期的数据已保留')
@@ -232,7 +235,7 @@ def create_app():
 
     @app.get('/api/session')
     def session():
-        return {'token': csrf, 'version': '0.4.7', 'local_only': True}
+        return {'token': csrf, 'version': '0.4.8', 'local_only': True}
 
     @app.get('/api/health')
     def health():
