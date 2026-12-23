@@ -232,7 +232,7 @@ def create_app():
 
     @app.get('/api/session')
     def session():
-        return {'token': csrf, 'version': '0.4.5', 'local_only': True}
+        return {'token': csrf, 'version': '0.4.6', 'local_only': True}
 
     @app.get('/api/health')
     def health():
@@ -264,7 +264,7 @@ def create_app():
 
     @app.get('/api/setup')
     def setup():
-        return {'extension_path': str(EXTENSION), 'extension_version': '1.2.4',
+        return {'extension_path': str(EXTENSION), 'extension_version': '1.2.5',
                 'platform_url': 'https://sycm.taobao.com/', 'steps': [
                     '在 Chrome 扩展程序页开启开发者模式', '加载本工具附带的 extension/unpacked 文件夹',
                     '登录生意参谋 打开市场排行的商品页', '刷新页面并翻页一次 然后点击识别榜单']}

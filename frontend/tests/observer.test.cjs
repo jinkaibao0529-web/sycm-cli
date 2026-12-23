@@ -116,6 +116,42 @@ test("reset discards in-flight captures and allows fresh pagination", async () =
   assert.equal((await source.page(fresh.id, 2, original.signature)).rows.length, 1);
 });
 
+test("historical shop rows with seller ID and rank but missing name remain readable", async () => {
+  const h = harness("A", true);
+  const source = h.w.__sycmMarket;
+  source.bindAccount("A", "scope-A");
+  h.setReply({body:{data:{data:[{sellerId:{value:42},shop:{title:"店铺"},cateRankId:{value:1}}],total:300}}});
+  await h.w.fetch("https://sycm.taobao.com/mc/mq/mkt/shop/offline/rank.json?page=1&dateType=month&cateId=124458005");
+  await new Promise(setImmediate);
+  const original=source.inspect()[0];
+  h.setReply({body:{data:{data:[{sellerId:{value:43},cateRankId:{value:21}}],total:300}}});
+  assert.equal((await source.page(original.id,3,original.signature)).rows.length,1);
+  h.setReply({body:{data:{data:[{sellerId:{value:43}}],total:300}}});
+  await assert.rejects(()=>source.page(original.id,3,original.signature));
+});
+
+test("historical shop checkpoint restores overridden category and date after cache loss", async () => {
+  const h = harness("A", true);
+  const source = h.w.__sycmMarket;
+  source.bindAccount("A", "scope-A");
+  h.setReply({body:{data:{data:[{shopId:"42",shopName:"店铺"}],total:300}}});
+  await h.w.fetch("https://sycm.taobao.com/mc/mq/mkt/shop/offline/rank.json?page=1&dateType=month&dateRange=2026-11-01%7C2026-11-30&cateId=50016235&rankType=gmv");
+  await new Promise(setImmediate);
+  const original = source.inspect()[0];
+  const range = "2025-12-01|2025-12-31";
+  const saved = {...original, params:{...original.params, dateRange:range, cateId:"124458005",cateName:"茶"}};
+  source.resetAccount("A");
+  const restored = source.restoreCheckpoint(saved, range, "124458005");
+  assert.ok(restored);
+  const result = await source.page(restored.id, 7, original.signature, range, "124458005", restored);
+  const url = new URL(h.requests.at(-1));
+  assert.equal(url.searchParams.get("page"), "7");
+  assert.equal(result.applied_category_id, "124458005");
+  assert.equal(result.applied_date_range, range);
+  assert.equal(source.inspect().length, 0);
+  assert.equal(source.restoreCheckpoint({...saved,params:{...saved.params,rankType:"other"}},range,"124458005"),null);
+});
+
 test("observes market requests only and never exposes tokens", async () => {
   const { w } = harness();
   await w.fetch("https://sycm.taobao.com/cc/item/view/top.json?page=1");

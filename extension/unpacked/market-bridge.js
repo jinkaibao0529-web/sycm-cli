@@ -59,9 +59,10 @@ async function handleMarket(job) {
           let capture = source.accountCaptures.find(c => c.id === command.capture_id && c.signature === command.signature)
             || source.accountCaptures.find(c => c.signature === command.signature);
           const checkpoint = command.checkpoint_source;
-          if (!capture && location.pathname === '/mc/free/market_rank' && command.account_id === accountScope &&
+          if (location.pathname === '/mc/free/market_rank' && command.account_id === accountScope &&
               checkpoint?.id === command.capture_id && checkpoint.signature === command.signature) {
-            capture = source.restoreCheckpoint(checkpoint);
+            const restored = source.restoreCheckpoint(checkpoint, command.date_range, command.category_id);
+            if (restored) capture = restored;
           }
           if (!capture) return null;
           try { return await source.page(capture.id, command.page, command.signature,command.date_range,command.category_id, capture); }

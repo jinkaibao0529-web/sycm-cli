@@ -116,7 +116,7 @@ def collect(task_id, resume=False):
                 if not isinstance(raw, list) or any(not isinstance(r, dict) for r in raw):
                     raise RuntimeError('榜单结构发生变化 请重新识别页面')
                 rows = [normalize(r, entity) for r in raw]
-                if rows and not any(r.get('shop_name') or r.get('shop_id') if entity == 'shop' else r.get('title') or r.get('item_id') for r in rows):
+                if rows and not any(r.get('shop_name') or r.get('shop_id') or r.get('seller_id') if entity == 'shop' else r.get('title') or r.get('item_id') for r in rows):
                     raise RuntimeError('未识别到商品字段 请检查接口适配')
                 sig = fingerprint(raw)
                 if raw and sig in seen:

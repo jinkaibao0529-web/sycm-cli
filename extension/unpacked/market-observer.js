@@ -2,7 +2,7 @@
 // Request URLs (including anti-CSRF parameters) stay in page memory, never local storage.
 (() => {
   const previous = window.__sycmMarket;
-  if (previous?.version === 26) return;
+  if (previous?.version === 28) return;
   const MAX_CAPTURES = 128;
   function accountUid() {
     const value=document.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith('unb='));
@@ -39,7 +39,9 @@
 
   const shopRow = r => r && typeof r === 'object' &&
     (r.shopId != null || r.sellerId != null || r.userId != null || r.shop?.shopId != null || r.shop?.id != null || r.shop?.userId != null) &&
-    (r.shopName != null || r.shopTitle != null || r.sellerNick != null || r.shop?.title != null || r.shop?.name != null || r.title != null);
+    (r.shopName != null || r.shopTitle != null || r.sellerNick != null || r.shop?.title != null || r.shop?.name != null || r.title != null ||
+      (/^[1-9][0-9]*$/.test(String(unbox(r.shopId ?? r.sellerId ?? r.userId ?? r.shop?.shopId ?? r.shop?.id ?? r.shop?.userId))) &&
+       /^[1-9][0-9]*$/.test(String(unbox(r.cateRankId ?? r.shopRankId ?? r.rank ?? r.rankNum ?? r.ranking)))));
   const kindOf = url => /shop|seller|store/i.test(url.pathname) ? 'shop' : 'item';
   const rowOf = kind => kind === 'shop' ? shopRow : itemRow;
   function categoryRows(value, trail = [], depth = 0) {
@@ -176,7 +178,7 @@
     accountCatalog: previous?.version>=16 ? previous.accountCatalog : new Map(),
     ownerUid: previous?.version>=16 ? previous.ownerUid : accountUid(),
     accountCaptures: previous?.version>=16 ? previous.accountCaptures : [],
-    observations: [], version: 26, generation: 0, unboundRankings: new Set(),
+    observations: [], version: 28, generation: 0, unboundRankings: new Set(),
     startedDuringLoad: previous?.startedDuringLoad ?? (document.readyState === 'loading'),
     bindAccount(uid, scope) {
       if(this.ownerUid!==uid){this.accountCaptures=[];this.accountCatalog=new Map();this.observations=[];this.categoryRefresh=null;}
@@ -252,13 +254,32 @@
       }
       this.accountCaptures=this.accountCaptures.slice(0,MAX_CAPTURES);
     },
-    restoreCheckpoint(profile) {
+    restoreCheckpoint(profile, dateRange, categoryId) {
       if (!marketRank.test(profile.path) || !pageNames.includes(profile.page_key)) return null;
+      const original = new URL(profile.signature, location.origin);
+      if (original.origin !== location.origin || original.pathname !== profile.path || signature(original) !== profile.signature) return null;
+      const originalParams = Object.fromEntries(original.searchParams);
+      const savedParams = profile.params || {};
+      const allowed = new Set();
+      if (dateRange != null && savedParams.dateRange === dateRange) allowed.add('dateRange');
+      const categoryKey = ['cateId','categoryId'].find(key => original.searchParams.has(key));
+      if (categoryId != null && categoryKey && String(savedParams[categoryKey]) === String(categoryId)) {
+        allowed.add(categoryKey);
+        allowed.add('cateName');
+        allowed.add('categoryName');
+      }
+      for (const key of new Set([...Object.keys(originalParams), ...Object.keys(savedParams)])) {
+        if (!allowed.has(key) && originalParams[key] !== String(savedParams[key] ?? '')) return null;
+      }
       const cached = this.accountCaptures;
       this.accountCaptures = [];
       try {
-        this.restore([{...profile, account_scope:this.accountScope}]);
-        return this.accountCaptures[0];
+        this.restore([{...profile, params:originalParams, account_scope:this.accountScope}]);
+        const capture = this.accountCaptures[0];
+        if (capture && allowed.has(categoryKey)) {
+          capture.checkpointCategory = {id:String(categoryId), name: savedParams.cateName || savedParams.categoryName || ''};
+        }
+        return capture;
       } finally {
         this.accountCaptures = cached;
       }
@@ -378,7 +399,7 @@
         url.searchParams.set('dateRange',dateRange);
       }
       if (categoryId != null) {
-        const category = this.accountCatalog.get(String(categoryId));
+        const category = this.accountCatalog.get(String(categoryId)) || (c.checkpointCategory?.id === String(categoryId) ? c.checkpointCategory : null);
         const key = ['cateId','categoryId'].find(k => url.searchParams.has(k));
         if (!category || !key || !/^[1-9][0-9]{0,23}$/.test(String(categoryId))) throw Error('类目尚未从平台识别 请打开平台类目选择器后重新识别');
         url.searchParams.set(key,String(categoryId));
@@ -414,7 +435,8 @@
         this.observations = [...this.observations.filter(o => o.path !== c.path), {
           path:c.path, page, http_status:response.status, code:typeof body?.code === 'number' ? body.code : undefined,
           keys:Object.keys(body ?? {}).slice(0, 12), shape:shape(body?.data),
-          expected_rows:Array.isArray(rows) ? rows.length : typeof rows
+          expected_rows:Array.isArray(rows) ? rows.length : typeof rows,
+          invalid_rows:Array.isArray(rows) ? rows.flatMap((row,index) => rowOf(kindOf(url))(row) ? [] : [{index,shape:shape(row)}]) : []
         }].slice(-25);
         throw Error(explainedFailure(body)||'平台未返回正常榜单 已保留断点 请在生意参谋检查同类目和日期的榜单');
       }

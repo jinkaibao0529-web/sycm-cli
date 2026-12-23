@@ -1794,3 +1794,6 @@ th,
 .task-strip:has(.resume-actions) { flex-wrap: wrap; }
 .resume-actions { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .resume-actions a { display: inline-flex; align-items: center; gap: 6px; color: var(--accent, #2257d6); font-size: 13px; }
+
+.task-strip { scroll-margin-top: 85px; }
+.history-resume { flex-shrink: 0; }

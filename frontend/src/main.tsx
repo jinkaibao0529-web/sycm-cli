@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   AnimatePresence,
@@ -101,6 +101,8 @@ const paramLabels: Record<string, string> = {
 };
 
 function App() {
+  const taskStatusRef = useRef<HTMLElement | null>(null);
+  const [jumpToTask, setJumpToTask] = useState<string | null>(null);
   const [view, setView] = useState<View>("rank");
   const [connection, setConnection] = useState<Connection>(initialConnection);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -127,7 +129,10 @@ function App() {
   const [accountTasks, setAccountTasks] = useState<Task[]>([]);
   const visibleTasks = historyAccount === "*" ? tasks : historyAccount === "legacy" ? tasks.filter(t=>!t.profile.account_id) : accountTasks;
   const workspaceAccount = connection.selected_account_id || connection.account_id;
+  const lastWorkspaceAccount = useRef<string | undefined>(undefined);
   useEffect(() => {
+    if (!workspaceAccount || workspaceAccount === lastWorkspaceAccount.current) return;
+    lastWorkspaceAccount.current = workspaceAccount;
     setCategoryId(""); setProfileId(""); setPeriodChoice(null); setSelectedId(null); setQuery(""); setPage(1);
     if(workspaceAccount)setHistoryAccount(workspaceAccount);
   }, [workspaceAccount]);
@@ -284,12 +289,23 @@ function App() {
       notify((e as Error).message, true);
     }
   }
+  const attachTaskStatus = useCallback((node: HTMLElement | null) => {
+    taskStatusRef.current = node;
+    if (!node || !jumpToTask || node.dataset.taskId !== jumpToTask) return;
+    requestAnimationFrame(() => {
+      if (taskStatusRef.current !== node) return;
+      node.scrollIntoView({ block: "start" });
+      node.focus({ preventScroll: true });
+      setJumpToTask(null);
+    });
+  }, [jumpToTask]);
+
   async function resumeTask(task: Task) {
+    openTask(task, true);
     setBusy(true);
     try {
       const queued = await api<Task>(`/tasks/${task.id}/resume`, "POST");
       setTasks(previous => previous.map(item => item.id === queued.id ? queued : item));
-      openTask(queued);
       notify(`准备从第 ${task.pages + 1} 页继续采集`);
     } catch (error) {
       notify((error as Error).message, true);
@@ -297,7 +313,8 @@ function App() {
       setBusy(false);
     }
   }
-  function openTask(task: Task) {
+  function openTask(task: Task, jump = false) {
+    if (jump) setJumpToTask(task.id);
     setEntity(entityOf(task.profile));
     setSelectedId(task.id);
     setPage(1);
@@ -454,7 +471,7 @@ function App() {
                 <ArrowUpRight size={14} />
               </button>
               <div className="version">
-                基于 sycm-cli<span>v0.4.5</span>
+                基于 sycm-cli<span>v0.4.6</span>
               </div>
             </div>
           </aside>
@@ -651,7 +668,7 @@ function App() {
                         onChange={setPeriodChoice}
                       />
                       <div className="category-control field">
-                        <label htmlFor="market-category">类目</label>
+                        <label htmlFor="market-category">采集类目</label>
                         <div className="select-wrap">
                           <select id="market-category" aria-label="类目" value={categoryId} disabled={checking || busy || !profile}
                             onChange={e => setCategoryId(e.target.value)}>
@@ -660,7 +677,7 @@ function App() {
                             {connection.categories?.map(c => <option key={c.id} value={c.id}>{c.label || c.name}</option>)}
                           </select><ChevronDown size={14} />
                         </div>
-                        <small role={invalidCategory ? "alert" : undefined}>{invalidCategory ? "旧类目选项已失效 请重新识别并选择类目" : "类目来自平台返回的选项 未显示时请在生意参谋展开类目菜单后重新识别"}</small>
+                        <small role={invalidCategory ? "alert" : undefined}>{invalidCategory ? "旧类目选项已失效 请重新识别并选择类目" : "用于新建采集 断点续采使用原任务保存的类目和日期"}</small>
                       </div>
                       <div className="filter-grid">
                         <label className="field source-field">
@@ -682,10 +699,11 @@ function App() {
                                   {categoryLabel(p)} ·{" "}
                                   {p.params.rankType === "gmv"
                                     ? "交易总量榜"
-                                    : "已识别榜单"}
-                                  {sources.length > 1
-                                    ? ` · 条件组 ${i + 1}`
-                                    : ""}
+                                    : p.params.rankType ? `榜单类型 ${p.params.rankType}` : "已识别榜单"}
+                                  {p.params.keyWord ? ` · 关键词 ${p.params.keyWord}` : ""}
+                                  {p.params.sellerType && p.params.sellerType !== "-1" ? ` · 店铺类型 ${p.params.sellerType}` : ""}
+                                  {p.params.priceSeg ? ` · 价格带 ${p.params.priceSeg}` : ""}
+                                  {sources.length > 1 ? ` · 来源 ${i + 1}` : ""}
                                 </option>
                               ))}
                             </select>
@@ -789,6 +807,9 @@ function App() {
                         <motion.section
                           layout
                           {...fade}
+                          ref={attachTaskStatus}
+                          data-task-id={selected.id}
+                          tabIndex={-1}
                           className={`task-strip ${selected.status === "failed" ? "task-error" : ""}`}
                           aria-live="polite"
                         >
@@ -816,6 +837,7 @@ function App() {
                               </span>
                             </div>
                             <p>{selected.message}</p>
+                            <p>{selected.profile.account_label || "原采集账号"} · {categoryLabel(selected.profile)} · {dateLabel(selected.profile)}</p>
                           </div>
                           {activeTask(selected) ? (
                             <Button
@@ -837,7 +859,7 @@ function App() {
                               <a href={selected.profile.source_page?.startsWith("https://sycm.taobao.com/") ? selected.profile.source_page : "https://sycm.taobao.com/"} target="_blank" rel="noopener noreferrer">
                                 <ExternalLink size={14} />打开原榜单验证
                               </a>
-                              <small>请在原 Chrome 完成验证并刷新榜单后继续。已采数据和断点已保存</small>
+                              <small>继续使用上面显示的原任务条件。平台要求验证时，请先在原 Chrome 完成。</small>
                               <Button size="sm" disabled={busy || checking || !!running} onClick={() => resumeTask(selected)}>
                                 <Play size={14} />从第 {selected.pages + 1} 页继续
                               </Button>
@@ -1176,11 +1198,17 @@ function App() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={() => openTask(task)}
+                              onClick={() => openTask(task, !!task.can_resume)}
                             >
-                              预览
+                              {task.can_resume ? "查看断点" : "预览"}
                               <ArrowRight size={14} />
                             </Button>
+                            {task.can_resume && (
+                              <Button className="history-resume" size="sm" disabled={busy || checking || !!running}
+                                onClick={() => resumeTask(task)}>
+                                <Play size={14} />从第 {task.pages + 1} 页继续
+                              </Button>
+                            )}
                             <Button
                               variant="outline"
                               size="sm"
