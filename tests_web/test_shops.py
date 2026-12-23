@@ -68,6 +68,41 @@ def test_shop_excel_native_links_and_legacy_item_compatibility(client):
     wb.close()
 
 
+def test_existing_shop_tasks_fill_only_ids_supported_by_their_links(client):
+    task_id = seed()
+    records = [
+        ('https://shop12345678901234567890.taobao.com/?from=rank', None, '12345678901234567890'),
+        ('https://shop42.taobao.com/', '99', '99'),
+        ('https://shop42.tmall.com/', None, None),
+        ('https://shop42.taobao.com.example.org/', None, None),
+        ('https://name@shop42.taobao.com/', None, None),
+        ('https://example.org/?shopId=42', None, None),
+    ]
+    rows = [{'seller_id': str(i), 'shop_url': url, 'shop_id': saved}
+            for i, (url, saved, _) in enumerate(records, start=1)]
+    update_task(task_id, count=save_rows(task_id, rows, 0), pages=1)
+    preview = client.get(f'/api/tasks/{task_id}/items').json()['items']
+    assert [row['shop_id'] for row in preview] == [expected for _, _, expected in records]
+    response = client.get(f'/api/tasks/{task_id}/export')
+    assert response.status_code == 200
+    with io.BytesIO(response.content) as payload:
+        wb = load_workbook(payload)
+        sheet = wb['店铺榜单']
+        columns = {cell.value: cell.column for cell in sheet[1]}
+        for index, (url, _, expected) in enumerate(records, start=2):
+            cell = sheet.cell(index, columns['店铺ID'])
+            assert cell.value == expected
+            if expected:
+                assert cell.data_type == 's'
+            assert sheet.cell(index, columns['卖家ID']).value == str(index - 1)
+            if index == 2:
+                assert sheet.cell(index, columns['店铺链接']).hyperlink.target == url
+        wb.close()
+    with connect() as db:
+        stored = [json.loads(r[0]) for r in db.execute('SELECT data FROM items WHERE task_id=? ORDER BY position', (task_id,))]
+    assert stored == rows
+
+
 def test_category_selection_is_allowlisted_and_immutable(client,monkeypatch):
     p=profile();c=client.app.state.coordinator;c.profiles={p['id']:p}
     c.categories={'2':{'id':'2','name':'另一类目','label':'父类 / 另一类目'}}

@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 
-from .data import FIELDS, connect, get_task, init, now, recover, root, task_dict, update_task
+from .data import FIELDS, connect, entity_of, get_task, init, now, recover, root, task_dict, update_task, with_shop_id
 
 PROJECT = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent.parent))
 FRONTEND = PROJECT / 'frontend' / 'dist'
@@ -232,7 +232,7 @@ def create_app():
 
     @app.get('/api/session')
     def session():
-        return {'token': csrf, 'version': '0.4.6', 'local_only': True}
+        return {'token': csrf, 'version': '0.4.7', 'local_only': True}
 
     @app.get('/api/health')
     def health():
@@ -312,7 +312,10 @@ def create_app():
                 args.append(q)
             total = c.execute('SELECT count(*) FROM items WHERE ' + where, args).fetchone()[0]
             rows = c.execute('SELECT data FROM items WHERE ' + where + ' ORDER BY position LIMIT ? OFFSET ?', (*args, page_size, (page-1)*page_size)).fetchall()
-        return {'items': [json.loads(r[0]) for r in rows], 'total': total, 'page': page, 'page_size': page_size, 'status': t['status']}
+        items = [json.loads(r[0]) for r in rows]
+        if entity_of(t['profile']) == 'shop':
+            items = [with_shop_id(row) for row in items]
+        return {'items': items, 'total': total, 'page': page, 'page_size': page_size, 'status': t['status']}
 
     @app.get('/api/tasks/{task_id}/export')
     def export(task_id: str):

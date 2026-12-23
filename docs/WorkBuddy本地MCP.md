@@ -16,7 +16,7 @@ curl.exe --fail --location "https://raw.githubusercontent.com/jinkaibao0529-web/
 
 ## 1. 准备工作台
 
-1. 下载并完整解压 [Windows 工作台](https://github.com/jinkaibao0529-web/sycm-cli/releases/tag/v0.4.6)，双击 MarketWorkbench.exe。保持程序打开，确认浏览器可以访问 http://127.0.0.1:8765/ 。
+1. 下载并完整解压 [Windows 工作台](https://github.com/jinkaibao0529-web/sycm-cli/releases/tag/v0.4.7)，双击 MarketWorkbench.exe。保持程序打开，确认浏览器可以访问 http://127.0.0.1:8765/ 。
 2. 在 Chrome 的扩展管理页启用开发者模式，从解压目录加载 extension/unpacked。登录生意参谋，打开「市场排行 → 商品」或「市场排行 → 店铺」，让榜单加载。首次没有来源时翻一页。
 3. 多账号按 Chrome 当前登录识别。换号前先等任务结束，在同一 Chrome 手动换号，再识别对应账号的榜单。
 

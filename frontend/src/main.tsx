@@ -471,7 +471,7 @@ function App() {
                 <ArrowUpRight size={14} />
               </button>
               <div className="version">
-                基于 sycm-cli<span>v0.4.6</span>
+                基于 sycm-cli<span>v0.4.7</span>
               </div>
             </div>
           </aside>
@@ -638,7 +638,7 @@ function App() {
                           onClick={() => setShowDetails((p) => !p)}
                           aria-expanded={showDetails}
                         >
-                          {showDetails ? "收起来源" : "查看来源"}
+                          {showDetails ? "收起高级筛选" : "高级筛选"}
                           <ChevronDown
                             size={14}
                             className={showDetails ? "rotate" : ""}
@@ -673,43 +673,21 @@ function App() {
                           <select id="market-category" aria-label="类目" value={categoryId} disabled={checking || busy || !profile}
                             onChange={e => setCategoryId(e.target.value)}>
                             {invalidCategory && <option value={categoryId} disabled>类目已失效 请重新选择</option>}
-                            <option value="">使用来源类目 {profile ? categoryLabel(profile) : ""}</option>
+                            <option value="">跟随生意参谋 {profile ? categoryLabel(profile) : ""}</option>
                             {connection.categories?.map(c => <option key={c.id} value={c.id}>{c.label || c.name}</option>)}
                           </select><ChevronDown size={14} />
                         </div>
                         <small role={invalidCategory ? "alert" : undefined}>{invalidCategory ? "旧类目选项已失效 请重新识别并选择类目" : "用于新建采集 断点续采使用原任务保存的类目和日期"}</small>
                       </div>
                       <div className="filter-grid">
-                        <label className="field source-field">
-                          <span>榜单来源</span>
-                          <div className="select-wrap">
-                            <select
-                              aria-label="榜单来源"
-                              value={profile?.id || ""}
-                              disabled={
-                                !sources.length || !!running
-                              }
-                              onChange={(e) => setProfileId(e.target.value)}
-                            >
-                              {!sources.length && (
-                                <option value="">{entity === "shop" ? "请先识别市场店铺榜" : "等待识别市场商品榜"}</option>
-                              )}
-                              {sources.map((p, i) => (
-                                <option key={p.id} value={p.id}>
-                                  {categoryLabel(p)} ·{" "}
-                                  {p.params.rankType === "gmv"
-                                    ? "交易总量榜"
-                                    : p.params.rankType ? `榜单类型 ${p.params.rankType}` : "已识别榜单"}
-                                  {p.params.keyWord ? ` · 关键词 ${p.params.keyWord}` : ""}
-                                  {p.params.sellerType && p.params.sellerType !== "-1" ? ` · 店铺类型 ${p.params.sellerType}` : ""}
-                                  {p.params.priceSeg ? ` · 价格带 ${p.params.priceSeg}` : ""}
-                                  {sources.length > 1 ? ` · 来源 ${i + 1}` : ""}
-                                </option>
-                              ))}
-                            </select>
-                            <ChevronDown size={14} />
+                        <div className="field">
+                          <span>本次采集类目</span>
+                          <div className="field-value">
+                            {invalidCategory ? "请重新选择" : categoryId
+                              ? connection.categories?.find(c => c.id === categoryId)?.name
+                              : profile ? categoryLabel(profile) : "尚未识别"}
                           </div>
-                        </label>
+                        </div>
                         <div className="field">
                           <span>统计周期</span>
                           <div className="field-value">
@@ -764,6 +742,37 @@ function App() {
                             <div>
                               {profile ? (
                                 <>
+                                  <label className="field source-field">
+                                    <span>沿用的生意参谋筛选</span>
+                                    <div className="select-wrap">
+                                      <select
+                                        aria-label="榜单来源"
+                                        value={profile?.id || ""}
+                                        disabled={
+                                          !sources.length || !!running
+                                        }
+                                        onChange={(e) => setProfileId(e.target.value)}
+                                      >
+                                        {!sources.length && (
+                                          <option value="">{entity === "shop" ? "请先识别市场店铺榜" : "等待识别市场商品榜"}</option>
+                                        )}
+                                        {sources.map((p, i) => (
+                                          <option key={p.id} value={p.id}>
+                                            原页类目 {categoryLabel(p)} ·{" "}
+                                            {p.params.rankType === "gmv"
+                                              ? "交易总量榜"
+                                              : p.params.rankType ? `榜单类型 ${p.params.rankType}` : "已识别榜单"}
+                                            {p.params.keyWord ? ` · 关键词 ${p.params.keyWord}` : ""}
+                                            {p.params.sellerType && p.params.sellerType !== "-1" ? ` · 店铺类型 ${p.params.sellerType}` : ""}
+                                            {p.params.priceSeg ? ` · 价格带 ${p.params.priceSeg}` : ""}
+                                            {sources.length > 1 ? ` · 来源 ${i + 1}` : ""}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <ChevronDown size={14} />
+                                    </div>
+                                  </label>
+                                  <p>切换这里可以沿用另一组榜单筛选 手动选择的采集类目仍然有效</p>
                                   <p>
                                     当前数据来源{" "}
                                     <span>{profile.source_page}</span>

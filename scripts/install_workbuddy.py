@@ -19,8 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PORT = int(os.environ.get("MARKET_MCP_PORT", "8765"))
 BASE = f"http://127.0.0.1:{PORT}/api"
 BRIDGE_VERSION = "1.2.5"
-RELEASE = "https://github.com/jinkaibao0529-web/sycm-cli/releases/download/v0.4.6/MarketWorkbench-Windows-v0.4.6.zip"
-RELEASE_SHA256 = "8985147717eda72f07fcdaa6e755ee50aad44bbaae57bb8d0686a63832369221"
+RELEASE = "https://github.com/jinkaibao0529-web/sycm-cli/releases/download/v0.4.7/MarketWorkbench-Windows-v0.4.7.zip"
+RELEASE_SHA256 = "5e50a50231945adc15f3f13a700bc74f226cd807a7fc30b53cfa35cd57ec6167"
 
 
 def local_get(path):
@@ -53,7 +53,7 @@ def ensure_workbench():
     else:
         raise RuntimeError("The selected port is occupied by another service.")
 
-    install = Path(os.environ["LOCALAPPDATA"]) / "SycmMarket" / "workbench-v0.4.6"
+    install = Path(os.environ["LOCALAPPDATA"]) / "SycmMarket" / "workbench-v0.4.7"
     app = install / "市场商品榜"
     exe = app / "MarketWorkbench.exe"
     if not exe.is_file():

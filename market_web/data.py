@@ -189,6 +189,23 @@ def normalize(row: dict, entity='item'):
     return result
 
 
+def with_shop_id(row: dict) -> dict:
+    """Fill a missing shop ID from a numeric Taobao storefront hostname."""
+    import re
+    from urllib.parse import urlsplit
+
+    if row.get('shop_id') or not isinstance(row.get('shop_url'), str):
+        return row
+    try:
+        link = urlsplit(row['shop_url'])
+        if link.scheme != 'https' or link.username is not None or link.password is not None:
+            return row
+        match = re.fullmatch(r'shop([1-9][0-9]{0,23})\.taobao\.com', link.hostname or '')
+    except ValueError:
+        return row
+    return {**row, 'shop_id': match[1]} if match else row
+
+
 def insert_rows(db, task_id, rows, position):
     for index, row in enumerate(rows):
         identity = (row.get('item_id') or row.get('shop_id') or row.get('seller_id')

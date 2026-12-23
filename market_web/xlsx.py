@@ -6,7 +6,7 @@ import json
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
-from .data import fields_for, entity_of, connect
+from .data import fields_for, entity_of, connect, with_shop_id
 
 
 def link_cell(ws, value):
@@ -54,6 +54,8 @@ def workbook(task):
     with connect() as c:
         for record in c.execute('SELECT data FROM items WHERE task_id=? ORDER BY position', (task['id'],)):
             row = json.loads(record[0])
+            if shop:
+                row = with_shop_id(row)
             ws.append([(link_cell if k in {'product_url', 'shop_url', 'image_url'} else text_cell)(ws, row.get(k)) for k in fields])
     from openpyxl.utils import get_column_letter
     ws.auto_filter.ref = f'A1:{get_column_letter(len(fields))}{task["count"] + 1}'
@@ -83,6 +85,8 @@ def workbook(task):
         ('店铺链接口径' if shop else '无商品标识的记录', '优先使用平台返回链接 缺失时可由平台返回的数字店铺ID生成店铺地址' if shop else '若商品ID与链接均缺失 按原记录保留 不能保证跨页去重'),
         ('完成范围', '仅覆盖本任务筛选条件与账号可访问范围 不代表市场全量'),
     ]
+    if shop:
+        entries.append(('店铺ID口径', '优先使用平台返回的店铺ID 缺失时仅从 shop数字.taobao.com 店铺链接补写 卖家ID单独保留'))
     for key, value in entries:
         notes.append([text_cell(notes, key), (link_cell if key == '来源页面' else text_cell)(notes, value)])
     stream = io.BytesIO()
